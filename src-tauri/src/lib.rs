@@ -1,3 +1,4 @@
+pub mod compress;
 pub mod redact;
 
 use std::fs;
@@ -97,6 +98,24 @@ fn redact_pdf(request: Request<'_>) -> Result<Response, String> {
     Ok(Response::new(out))
 }
 
+/// Make the PDF smaller (see compress.rs). Runs off the UI thread: big files take a moment.
+/// Body: PDF bytes. Header `x-level`: 0 ringan, 1 sedang, 2 kuat.
+/// Response: [u32 LE length][JSON report][new PDF bytes].
+#[tauri::command]
+async fn compress_pdf(request: Request<'_>) -> Result<Response, String> {
+    let level: u8 = header(&request, "x-level")?.parse().map_err(|_| "level tidak valid".to_string())?;
+    let pdf = body(&request)?.to_vec();
+    let (bytes, report) = tauri::async_runtime::spawn_blocking(move || compress::compress(&pdf, level))
+        .await
+        .map_err(|e| e.to_string())??;
+    let json = serde_json::to_vec(&report).map_err(|e| e.to_string())?;
+    let mut out = Vec::with_capacity(4 + json.len() + bytes.len());
+    out.extend_from_slice(&(json.len() as u32).to_le_bytes());
+    out.extend_from_slice(&json);
+    out.extend_from_slice(&bytes);
+    Ok(Response::new(out))
+}
+
 /// Clean up and write the edited PDF to the path in the `x-path` header.
 /// Deleted pages and anything only they used are dropped first, so they can't be recovered.
 /// Writes a temp file, then renames, so a crash never leaves a half-written PDF.
@@ -110,7 +129,9 @@ fn write_file(request: Request<'_>) -> Result<(), String> {
     if !data.starts_with(b"%PDF-") {
         return Err("data bukan PDF".into());
     }
-    let clean = redact::finalize(data)?;
+    // Output of compress_pdf is already cleaned and packed; finalizing again would unpack it.
+    let packed = header(&request, "x-packed").map(|v| v == "1").unwrap_or(false);
+    let clean = if packed { data.to_vec() } else { redact::finalize(data)? };
     let tmp = target.with_extension("pdf.part");
     fs::write(&tmp, clean).map_err(|e| e.to_string())?;
     fs::rename(&tmp, &target).map_err(|e| {
@@ -136,7 +157,7 @@ fn initial_files() -> Vec<String> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![read_file, prepare_pdf, redact_pdf, write_file, initial_files])
+        .invoke_handler(tauri::generate_handler![read_file, prepare_pdf, redact_pdf, compress_pdf, write_file, initial_files])
         .run(tauri::generate_context!())
         .expect("error while running DocsEditor");
 }

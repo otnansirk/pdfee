@@ -486,3 +486,33 @@ select.fld-input { padding: 0 2px; }
 .form-chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 4px 2px 8px; border-radius: 99px; background: var(--sel-soft); color: var(--sel); font-weight: 500; }
 .form-chip .ico { width: 14px; height: 14px; }
 .form-chip label { color: var(--text-2); margin-left: 6px; padding: 1px 8px; border-left: 1px solid rgba(47,107,255,.25); }
+
+/* ---------- Kompres PDF ---------- */
+.cmp-wrap { width: 440px; padding: 20px; display: flex; flex-direction: column; gap: 14px; }
+.cmp-head { display: flex; gap: 12px; align-items: center; }
+.cmp-head h3 { margin: 0; font-size: 16px; }
+.cmp-head .dlg-sub b { color: var(--text); font-weight: 600; }
+.cmp-icon { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); flex: none; }
+.cmp-icon svg { width: 20px; height: 20px; }
+.cmp-levels { display: flex; flex-direction: column; gap: 8px; }
+.cmp-opt {
+  display: flex; align-items: center; gap: 12px; padding: 11px 14px; border: 1px solid var(--line-strong);
+  border-radius: 12px; cursor: pointer; transition: border-color .12s, background .12s;
+}
+.cmp-opt:hover { border-color: var(--text-3); }
+.cmp-opt.on { border-color: var(--accent); background: var(--accent-soft); box-shadow: 0 0 0 1px var(--accent) inset; }
+.cmp-opt input { position: absolute; opacity: 0; pointer-events: none; }
+.cmp-dot { width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid var(--line-strong); flex: none; background: #fff; }
+.cmp-opt.on .cmp-dot { border: 5px solid var(--accent); }
+.cmp-txt { flex: 1; min-width: 0; }
+.cmp-txt b { display: block; font-weight: 600; font-size: 13.5px; }
+.cmp-txt b small { font-size: 10.5px; font-weight: 600; color: var(--accent); background: #fff; border: 1px solid var(--accent); border-radius: 99px; padding: 0 6px; margin-left: 4px; vertical-align: 1px; }
+.cmp-txt > span { display: block; font-size: 12px; color: var(--text-3); margin-top: 1px; }
+.cmp-res { text-align: right; font-variant-numeric: tabular-nums; flex: none; }
+.cmp-res b { display: block; font-size: 13.5px; }
+.cmp-res em { font-style: normal; font-size: 12px; font-weight: 600; color: #137a3a; }
+.cmp-res.same em { color: var(--text-3); font-weight: 500; }
+.cmp-res.wait { font-size: 12px; color: var(--text-3); display: flex; align-items: center; gap: 6px; }
+.cmp-res.err { font-size: 12px; color: var(--accent); }
+.spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--line-strong); border-top-color: var(--accent); animation: spin .7s linear infinite; display: inline-block; }
+@keyframes spin { to { transform: rotate(360deg); } }

@@ -35,6 +35,7 @@
         <button id="btn-undo" class="icon-btn" data-tip="Urungkan · Ctrl+Z" disabled><i data-icon="undo"></i></button>
         <button id="btn-redo" class="icon-btn" data-tip="Ulangi · Ctrl+Shift+Z" disabled><i data-icon="redo"></i></button>
         <button id="btn-open" class="ghost" data-tip="Buka PDF · Ctrl+O"><i data-icon="open"></i><span>Buka</span></button>
+        <button id="btn-compress" class="ghost" data-tip="Perkecil ukuran file" disabled><i data-icon="compress"></i><span>Kompres</span></button>
         <button id="btn-save" class="primary" data-tip="Simpan sebagai PDF baru · Ctrl+S" disabled><i data-icon="save"></i><span>Simpan PDF</span></button>
       </div>
     </header>
@@ -182,6 +183,24 @@
         <p id="choice-msg" class="dlg-sub"></p>
         <div id="choice-options" class="choice-options"></div>
         <div class="dlg-foot"><span class="spacer"></span><button type="button" class="ghost" data-close>Batal</button></div>
+      </div>
+    </dialog>
+
+    <dialog id="compress-dialog">
+      <div class="cmp-wrap">
+        <div class="cmp-head">
+          <div class="cmp-icon"><i data-icon="compress"></i></div>
+          <div>
+            <h3>Kompres PDF</h3>
+            <p class="dlg-sub">Ukuran sekarang <b id="cmp-before"></b></p>
+          </div>
+        </div>
+        <div id="cmp-levels" class="cmp-levels"></div>
+        <div class="dlg-foot">
+          <span class="spacer"></span>
+          <button type="button" class="ghost" id="cmp-cancel">Batal</button>
+          <button type="button" class="primary" id="cmp-save" disabled><i data-icon="save"></i><span>Simpan salinan…</span></button>
+        </div>
       </div>
     </dialog>
 

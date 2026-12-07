@@ -137,6 +137,7 @@ function setDirty(v) {
   fn.classList.toggle("dirty", v && !!S.pdf);
   document.title = `${v ? "● " : ""}${S.name || "DocsEditor"} — DocsEditor`;
   $("#btn-save").disabled = !S.pdf;
+  $("#btn-compress").disabled = !S.pdf;
   $("#btn-undo").disabled = !S.undo.length;
   $("#btn-redo").disabled = !S.redo.length;
 }
@@ -1816,6 +1817,57 @@ function setZoom(z, anchor) {
 // Save
 // ---------------------------------------------------------------------------
 /** Save the document, or with `pageIds` only those pages (extract) as a new PDF. */
+/** Everything that saving applies, in memory: redaction, pages, objects, forms. */
+async function buildOutput(pageIds = null) {
+  // 1. Permanently remove what is under "Tutup Area" boxes and the edited text runs.
+  const targets = S.removals.map(({ key, ...t }) => t);
+  const coverStart = targets.length;
+  const view = pageIds ? { ...S, pages: S.pages.filter((p) => pageIds.includes(p.id)) } : S;
+  for (const o of S.objects) {
+    if (o.type !== "rect") continue;
+    const entry = view.pages.find((p) => p.id === o.page);
+    if (!entry) continue;
+    targets.push({ page: entry.src, ...rectToUserSpace(S, entry, o), images: true, color: hexToBytes(o.color) });
+  }
+  let source = S.bytes;
+  let report = null;
+  if (targets.length) ({ bytes: source, report } = await redactPdf(S.bytes, targets));
+  // 2. Apply pages, text, signatures, drawings and form values.
+  const { bytes, replacedChars } = await buildPdf(view, source, loadFallbackFonts);
+  return { bytes, replacedChars, report, coverStart };
+}
+
+/** Explain after saving what could not be done perfectly. */
+async function reportSaved(path, { replacedChars, report, coverStart }, extra = "") {
+  const notes = [];
+  if (replacedChars) notes.push("beberapa karakter (mis. emoji atau aksara Asia) belum didukung dan diganti '?'");
+  if (report && (report.images_unsupported || report.forms_skipped)) {
+    notes.push(`${report.images_unsupported + report.forms_skipped} gambar/objek di bawah Tutup Area formatnya tidak bisa dihapus otomatis, jadi hanya tertutup kotak`);
+  }
+  const removedUnderBoxes = report ? report.glyphs.slice(coverStart).reduce((a, b) => a + b, 0) : 0;
+  const info = (removedUnderBoxes || report?.images_redacted
+    ? ` · ${removedUnderBoxes} huruf & ${report.images_redacted} gambar di bawah Tutup Area dihapus permanen`
+    : "") + extra;
+  if (notes.length) {
+    await ask(`File tersimpan${info}.\n\nPerhatian: ${notes.join("; ")}.`, { title: "DocsEditor", kind: "warning" });
+  } else {
+    toast(`Tersimpan: ${path.split("/").pop()}${info}`, false, 4500);
+  }
+}
+
+async function pickSavePath(defaultPath) {
+  const target = await saveDialog({ defaultPath, filters: [{ name: "PDF", extensions: ["pdf"] }] });
+  if (!target) return null;
+  const path = /\.pdf$/i.test(target) ? target : `${target}.pdf`;
+  if (S.path && path === S.path && !(await ask("Timpa file asli? File asli akan diganti.", { title: "DocsEditor", kind: "warning" }))) return null;
+  return path;
+}
+
+function saveErrorText(e) {
+  const msg = String(e?.message || e);
+  return /encrypt/i.test(msg) ? "PDF ini terenkripsi, belum bisa disimpan ulang." : `Gagal menyimpan: ${msg}`;
+}
+
 async function savePdf({ pageIds = null } = {}) {
   if (!S.pdf) return;
   commitEditing();
@@ -1826,52 +1878,128 @@ async function savePdf({ pageIds = null } = {}) {
     const nums = S.pages.map((p, i) => (pageIds.includes(p.id) ? i + 1 : null)).filter(Boolean);
     suffix = `halaman-${compactRanges(nums)}`;
   }
-  const target = await saveDialog({ defaultPath: `${base}-${suffix}.pdf`, filters: [{ name: "PDF", extensions: ["pdf"] }] });
-  if (!target) return;
-  const path = /\.pdf$/i.test(target) ? target : `${target}.pdf`;
-  if (S.path && path === S.path && !(await ask("Timpa file asli? File asli akan diganti.", { title: "DocsEditor", kind: "warning" }))) return;
+  const path = await pickSavePath(`${base}-${suffix}.pdf`);
+  if (!path) return;
   const btn = $("#btn-save");
   btn.disabled = true;
   try {
     toast("Menyimpan…", false, 20000);
-    // 1. Permanently remove what is under "Tutup Area" boxes and the edited text runs.
-    const targets = S.removals.map(({ key, ...t }) => t);
-    const coverStart = targets.length;
-    const view = pageIds ? { ...S, pages: S.pages.filter((p) => pageIds.includes(p.id)) } : S;
-    for (const o of S.objects) {
-      if (o.type !== "rect") continue;
-      const entry = view.pages.find((p) => p.id === o.page);
-      if (!entry) continue;
-      targets.push({ page: entry.src, ...rectToUserSpace(S, entry, o), images: true, color: hexToBytes(o.color) });
-    }
-    let source = S.bytes;
-    let report = null;
-    if (targets.length) ({ bytes: source, report } = await redactPdf(S.bytes, targets));
-    // 2. Apply pages, text, signatures and drawings.
-    const { bytes, replacedChars } = await buildPdf(view, source, loadFallbackFonts);
-    // 3. Rust drops deleted pages for good and writes the file.
-    await invoke("write_file", bytes, { headers: { "x-path": encodeURIComponent(path) } });
+    const out = await buildOutput(pageIds);
+    // Rust drops deleted pages for good and writes the file.
+    await invoke("write_file", out.bytes, { headers: { "x-path": encodeURIComponent(path) } });
     if (!pageIds) setDirty(false);
-    const notes = [];
-    if (replacedChars) notes.push("beberapa karakter (mis. emoji atau aksara Asia) belum didukung dan diganti '?'");
-    if (report && (report.images_unsupported || report.forms_skipped)) {
-      notes.push(`${report.images_unsupported + report.forms_skipped} gambar/objek di bawah Tutup Area formatnya tidak bisa dihapus otomatis, jadi hanya tertutup kotak`);
-    }
-    const removedUnderBoxes = report ? report.glyphs.slice(coverStart).reduce((a, b) => a + b, 0) : 0;
-    const info = removedUnderBoxes || report?.images_redacted
-      ? ` · ${removedUnderBoxes} huruf & ${report.images_redacted} gambar di bawah Tutup Area dihapus permanen`
-      : "";
-    if (notes.length) {
-      await ask(`File tersimpan${info}.\n\nPerhatian: ${notes.join("; ")}.`, { title: "DocsEditor", kind: "warning" });
-    } else {
-      toast(`Tersimpan: ${path.split("/").pop()}${info}`, false, 4500);
-    }
+    await reportSaved(path, out);
   } catch (e) {
     console.error(e);
-    const msg = String(e?.message || e);
-    toast(/encrypt/i.test(msg) ? "PDF ini terenkripsi, belum bisa disimpan ulang." : `Gagal menyimpan: ${msg}`, true, 6000);
+    toast(saveErrorText(e), true, 6000);
   } finally {
     btn.disabled = false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Compress (Kompres PDF): offline, see src-tauri/src/compress.rs
+// ---------------------------------------------------------------------------
+const LEVELS = [
+  { id: 0, name: "Ringan", hint: "Kualitas hampir tidak berubah" },
+  { id: 1, name: "Sedang", hint: "Disarankan · tajam di layar & cetak biasa", rec: true },
+  { id: 2, name: "Kuat", hint: "Ukuran terkecil · untuk kirim lewat chat/email" },
+];
+
+function fmtSize(n) {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
+  return `${(n / 1024 / 1024).toFixed(n < 10 * 1024 * 1024 ? 1 : 0).replace(".", ",")} MB`;
+}
+
+async function compressBytes(bytes, level) {
+  const res = new Uint8Array(await invoke("compress_pdf", bytes, { headers: { "x-level": String(level) } }));
+  const len = new DataView(res.buffer, res.byteOffset).getUint32(0, true);
+  return {
+    report: JSON.parse(new TextDecoder().decode(res.subarray(4, 4 + len))),
+    bytes: res.slice(4 + len),
+  };
+}
+
+async function openCompress() {
+  if (!S.pdf) return;
+  commitEditing();
+  await removalQueue;
+  const dlg = $("#compress-dialog");
+  const list = $("#cmp-levels");
+  const before = S.bytes.length;
+  let chosen = 1;
+  let built = null;
+  const results = new Map(); // level → {bytes, report} | Error
+  let closed = false;
+  $("#cmp-before").textContent = fmtSize(before);
+  $("#cmp-save").disabled = true;
+
+  const paint = () => {
+    list.innerHTML = LEVELS.map((l) => {
+      const r = results.get(l.id);
+      let res = `<span class="cmp-res wait"><i class="spin"></i>menghitung…</span>`;
+      if (r instanceof Error) res = `<span class="cmp-res err">gagal</span>`;
+      else if (r) {
+        const pct = Math.round((1 - r.bytes.length / before) * 100);
+        res = pct >= 3
+          ? `<span class="cmp-res"><b>${fmtSize(r.bytes.length)}</b><em>−${pct}%</em></span>`
+          : `<span class="cmp-res same"><b>${fmtSize(r.bytes.length)}</b><em>sudah optimal</em></span>`;
+      }
+      return `<label class="cmp-opt${chosen === l.id ? " on" : ""}">
+        <input type="radio" name="cmp-level" value="${l.id}" ${chosen === l.id ? "checked" : ""}/>
+        <span class="cmp-dot"></span>
+        <span class="cmp-txt"><b>${l.name}${l.rec ? ` <small>Disarankan</small>` : ""}</b><span>${l.hint.replace(/^Disarankan · /, "")}</span></span>
+        ${res}
+      </label>`;
+    }).join("");
+    $("#cmp-save").disabled = !(results.get(chosen) && !(results.get(chosen) instanceof Error));
+  };
+  list.onchange = (e) => { chosen = +e.target.value; paint(); };
+  paint();
+  dlg.showModal();
+
+  const done = new Promise((resolve) => {
+    $("#cmp-cancel").onclick = () => dlg.close();
+    $("#cmp-save").onclick = () => resolve(chosen);
+    dlg.addEventListener("close", () => { closed = true; resolve(null); }, { once: true });
+  });
+
+  // Build the edited document once, then try the levels (recommended one first).
+  (async () => {
+    try {
+      built = await buildOutput();
+      for (const level of [1, 0, 2]) {
+        if (closed) return;
+        try {
+          results.set(level, await compressBytes(built.bytes, level));
+        } catch (e) {
+          console.error(e);
+          results.set(level, e instanceof Error ? e : new Error(String(e)));
+        }
+        if (!closed) paint();
+      }
+    } catch (e) {
+      console.error(e);
+      for (const l of LEVELS) results.set(l.id, new Error(String(e)));
+      if (!closed) { paint(); toast(saveErrorText(e), true, 6000); }
+    }
+  })();
+
+  const level = await done;
+  if (level == null) return;
+  const r = results.get(level);
+  const base = S.path ? S.path.replace(/\.pdf$/i, "") : "dokumen";
+  dlg.close();
+  const path = await pickSavePath(`${base}-kecil.pdf`);
+  if (!path) return;
+  try {
+    await invoke("write_file", r.bytes, { headers: { "x-path": encodeURIComponent(path), "x-packed": "1" } });
+    const pct = Math.round((1 - r.bytes.length / before) * 100);
+    await reportSaved(path, built, pct >= 3 ? ` · ${fmtSize(before)} → ${fmtSize(r.bytes.length)} (−${pct}%)` : "");
+  } catch (e) {
+    console.error(e);
+    toast(saveErrorText(e), true, 6000);
   }
 }
 
@@ -2006,6 +2134,7 @@ $("#sel-bar").addEventListener("click", (e) => {
 $("#btn-open").addEventListener("click", pickFile);
 $("#btn-open-empty").addEventListener("click", pickFile);
 $("#btn-save").addEventListener("click", savePdf);
+$("#btn-compress").addEventListener("click", openCompress);
 $("#btn-undo").addEventListener("click", undo);
 $("#btn-redo").addEventListener("click", redo);
 $("#btn-zoom-in").addEventListener("click", () => setZoom(S.zoom + 0.1));

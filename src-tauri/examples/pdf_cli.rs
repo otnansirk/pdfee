@@ -22,6 +22,12 @@ fn main() {
             Ok(None) => println!("not encrypted"),
             Err(e) => println!("error: {e}"),
         },
+        "compress" => {
+            let t = std::time::Instant::now();
+            let (out, report) = docseditor_lib::compress::compress(&read(&a[2]), a[3].parse().unwrap()).unwrap();
+            std::fs::write(&a[4], out).unwrap();
+            println!("{} ({} ms)", serde_json::to_string(&report).unwrap(), t.elapsed().as_millis());
+        }
         _ => eprintln!("unknown command"),
     }
 }

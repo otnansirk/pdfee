@@ -52,10 +52,10 @@ pub struct Report {
 // ---------------------------------------------------------------------------
 // Matrices (PDF row-vector convention: p' = p × M)
 // ---------------------------------------------------------------------------
-type M = [f64; 6];
-const IDENTITY: M = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+pub(crate) type M = [f64; 6];
+pub(crate) const IDENTITY: M = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
 
-fn mul(a: &M, b: &M) -> M {
+pub(crate) fn mul(a: &M, b: &M) -> M {
     [
         a[0] * b[0] + a[1] * b[2],
         a[0] * b[1] + a[1] * b[3],
@@ -77,7 +77,7 @@ fn invert(m: &M) -> Option<M> {
     Some([a, b, c, d, -(m[4] * a + m[5] * c), -(m[4] * b + m[5] * d)])
 }
 
-fn nums(op: &Operation) -> Vec<f64> {
+pub(crate) fn nums(op: &Operation) -> Vec<f64> {
     op.operands.iter().filter_map(|o| o.as_float_f64().ok()).collect()
 }
 
@@ -112,7 +112,7 @@ const TIMES: [u16; 95] = [
     500, 500, 444, 480, 200, 480, 541,
 ];
 
-fn resolve<'a>(doc: &'a Document, o: &'a Object) -> &'a Object {
+pub(crate) fn resolve<'a>(doc: &'a Document, o: &'a Object) -> &'a Object {
     doc.dereference(o).map(|(_, o)| o).unwrap_or(o)
 }
 
@@ -446,7 +446,7 @@ fn unit_bbox(ctm: &M) -> (f64, f64, f64, f64) {
 // Resources
 // ---------------------------------------------------------------------------
 /// The page's effective /Resources dictionary (resolved, cloned).
-fn page_resources(doc: &Document, page_id: ObjectId) -> Dictionary {
+pub(crate) fn page_resources(doc: &Document, page_id: ObjectId) -> Dictionary {
     if let Ok((direct, ids)) = doc.get_page_resources(page_id) {
         if let Some(d) = direct {
             return d.clone();
@@ -460,7 +460,7 @@ fn page_resources(doc: &Document, page_id: ObjectId) -> Dictionary {
     Dictionary::new()
 }
 
-fn sub_dict(doc: &Document, res: &Dictionary, key: &[u8]) -> Dictionary {
+pub(crate) fn sub_dict(doc: &Document, res: &Dictionary, key: &[u8]) -> Dictionary {
     res.get(key)
         .ok()
         .and_then(|o| resolve(doc, o).as_dict().ok())
@@ -720,6 +720,15 @@ pub fn redact(pdf: &[u8], targets: &[Target]) -> Result<(Vec<u8>, Report), Strin
 /// so removed content can't be recovered from the file.
 pub fn finalize(pdf: &[u8]) -> Result<Vec<u8>, String> {
     let mut doc = Document::load_mem(pdf).map_err(|e| format!("PDF tidak bisa dibaca: {e}"))?;
+    drop_dead_pages(&mut doc);
+    doc.compress();
+    let mut out = Vec::new();
+    doc.save_to(&mut out).map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+/// Replace page objects that are no longer in the page tree, then prune unreachable objects.
+pub(crate) fn drop_dead_pages(doc: &mut Document) {
     let live: std::collections::HashSet<ObjectId> = doc.get_pages().values().copied().collect();
     let dead: Vec<ObjectId> = doc
         .objects
@@ -735,10 +744,6 @@ pub fn finalize(pdf: &[u8]) -> Result<Vec<u8>, String> {
         doc.objects.insert(id, Object::Null);
     }
     doc.prune_objects();
-    doc.compress();
-    let mut out = Vec::new();
-    doc.save_to(&mut out).map_err(|e| e.to_string())?;
-    Ok(out)
 }
 
 /// Decrypt a password-protected PDF. `Ok(None)` = not encrypted (use the bytes as they are).
