@@ -4,6 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>PDFee</title>
+    <script src="/theme.js"></script>
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body class="no-doc">
@@ -32,6 +33,8 @@
       </nav>
 
       <div class="actions">
+        <button id="btn-theme" class="icon-btn" data-tip="Mode gelap"><i data-icon="moon"></i></button>
+        <span class="act-sep"></span>
         <button id="btn-undo" class="icon-btn" data-tip="Urungkan · Ctrl+Z" disabled><i data-icon="undo"></i></button>
         <button id="btn-redo" class="icon-btn" data-tip="Ulangi · Ctrl+Shift+Z" disabled><i data-icon="redo"></i></button>
         <button id="btn-open" class="ghost" data-tip="Buka PDF · Ctrl+O"><i data-icon="open"></i><span>Buka</span></button>
@@ -75,6 +78,10 @@
             <p>Seret satu atau beberapa file PDF ke sini, atau</p>
             <button id="btn-open-empty" class="primary big"><i data-icon="file"></i><span>Pilih file PDF</span></button>
             <p class="tip-multi">Pilih beberapa file sekaligus untuk menggabungkannya.</p>
+            <div id="draft-list" class="draft-list hidden">
+              <div class="dl-title">Lanjutkan pekerjaan</div>
+              <div class="dl-items"></div>
+            </div>
             <p class="privacy"><i data-icon="lock"></i> Semua diproses di komputer ini. Tidak ada koneksi internet.</p>
           </div>
         </div>
@@ -89,6 +96,7 @@
         <i data-icon="form"></i><span id="form-count"></span>
         <label class="chk" data-tip="Isian jadi bagian dari halaman dan tidak bisa diubah lagi oleh penerima"><input id="flatten" type="checkbox" /> Kunci isian saat simpan</label>
       </span>
+      <span id="draft-state" class="draft-state hidden" data-tip="Perubahan disimpan otomatis di komputer ini dan bisa dilanjutkan nanti"></span>
       <span id="status-hint" class="hint"></span>
       <span class="spacer"></span>
       <span id="page-indicator">–</span>

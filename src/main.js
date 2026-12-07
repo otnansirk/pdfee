@@ -57,6 +57,10 @@ const S = {
   currentPage: null,
   sidebarActive: false,
   dirty: false,
+  draftId: null,        // where this document's automatic draft is kept
+  noDraft: false,       // password-protected files: never write a decrypted copy to disk
+  origSize: 0,
+  origFp: "",           // fingerprint of the file as opened, to notice it changed on disk
   undo: [],
   redo: [],
   textCache: new Map(),
@@ -145,9 +149,28 @@ function setDirty(v) {
 // ---------------------------------------------------------------------------
 // Open
 // ---------------------------------------------------------------------------
+/** Before leaving a document with unsaved changes: keep them as a draft, or throw them away. */
 async function confirmDiscard() {
-  if (!S.dirty) return true;
-  return ask("Perubahan belum disimpan. Buang perubahan?", { title: "PDFee", kind: "warning" });
+  if (!S.dirty || !S.pdf) return true;
+  commitEditing();
+  const options = [
+    { id: "discard", icon: "trash", label: "Buang perubahan", hint: "Perubahan dihapus dan tidak bisa dipulihkan" },
+  ];
+  if (!S.noDraft) {
+    options.unshift({ id: "draft", icon: "history", label: "Simpan sebagai draft", hint: "Lanjutkan nanti saat file ini dibuka lagi" });
+  }
+  const choice = await choose({
+    title: "Perubahan belum disimpan",
+    message: `${S.name} punya perubahan yang belum disimpan ke PDF.`,
+    options,
+  });
+  if (choice === "draft") return flushDraft(true);
+  if (choice === "discard") {
+    setDirty(false); // stop the autosave from writing it again
+    await discardDraft();
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -190,8 +213,31 @@ async function openPath(path, { skipConfirm = false } = {}) {
   if (!skipConfirm && !(await confirmDiscard())) return false;
   const res = await readPdfBytes(path);
   if (!res) return false;
+  const fp = fingerprint(res.bytes);
+  if (!res.usedPassword) {
+    const meta = (await listDrafts()).find((m) => m.id === draftIdFor(path));
+    if (meta) {
+      const changed = meta.origFp && meta.origFp !== fp;
+      const choice = await choose({
+        title: "Lanjutkan draft?",
+        message: `Ada perubahan pada ${meta.name} yang belum disimpan (${timeAgo(meta.savedAt)}).`
+          + (changed ? " File aslinya sudah berubah sejak itu; draft memakai salinan saat draft dibuat." : ""),
+        options: [
+          { id: "resume", icon: "history", label: "Lanjutkan draft", hint: "Semua perubahan dipulihkan" },
+          { id: "fresh", icon: "file", label: "Buka file asli", hint: "Draft dihapus" },
+        ],
+      });
+      if (!choice) return false;
+      if (choice === "resume") return resumeDraft(meta);
+      await invoke("draft_delete", { id: meta.id }).catch(() => {});
+    }
+  }
   const ok = await loadPdf(res.bytes, path);
-  if (ok && res.usedPassword) toast("PDF berhasil dibuka. Catatan: file hasil simpan tidak dikunci password.", false, 5000);
+  if (!ok) return false;
+  S.noDraft = res.usedPassword;
+  S.origSize = res.bytes.length;
+  S.origFp = fp;
+  if (res.usedPassword) toast("PDF berhasil dibuka. Catatan: file hasil simpan tidak dikunci password, dan draft otomatis tidak dibuat untuk file ini.", false, 6000);
   return ok;
 }
 
@@ -289,6 +335,11 @@ async function loadPdf(bytes, path) {
   S.formSession = null;
   S.selPages.clear();
   S.selAnchor = null;
+  S.draftId = draftIdFor(path);
+  S.noDraft = false;
+  draftLast = "";
+  draftBytesRef = null;
+  showDraftState(null);
   document.body.classList.remove("no-doc");
   setDirty(false);
   S.zoom = fitZoom();
@@ -299,6 +350,173 @@ async function loadPdf(bytes, path) {
   countFormFields();
   return true;
 }
+
+// ---------------------------------------------------------------------------
+// Automatic drafts (src-tauri/src/drafts.rs): unsaved work is written to the app's own
+// data folder on this computer every few seconds, and offered again on the next open.
+// ---------------------------------------------------------------------------
+let draftLast = "";       // state JSON last written
+let draftBytesRef = null; // S.bytes last written (it changes when files are merged in)
+let draftBusy = false;
+
+/** FNV-1a: a short stable id for a path, and a quick fingerprint of file contents. */
+function fnv(bytes, seed = 0x811c9dc5) {
+  let h = seed >>> 0;
+  for (let i = 0; i < bytes.length; i++) h = Math.imul(h ^ bytes[i], 0x01000193) >>> 0;
+  return h.toString(16).padStart(8, "0");
+}
+const draftIdFor = (path) => {
+  const b = new TextEncoder().encode(path);
+  return `d${fnv(b)}${fnv(b, 0x01234567)}`;
+};
+const fingerprint = (bytes) => `${bytes.length}-${fnv(bytes)}`;
+
+function draftState() {
+  const used = new Set(S.objects.filter((o) => o.img).map((o) => o.img));
+  return JSON.stringify({
+    v: 1, uid, pages: S.pages, objects: S.objects, removals: S.removals,
+    formValues: S.formValues, flattenForm: S.flattenForm,
+    images: Object.fromEntries([...used].map((k) => [k, S.images[k]])),
+  });
+}
+
+const enc = (s) => new TextEncoder().encode(s);
+const draftHeaders = (kind) => ({ headers: { "x-id": S.draftId, "x-kind": kind } });
+
+/** Write the draft if something changed. Returns false only when writing failed. */
+async function flushDraft(force = false) {
+  if (!S.pdf || !S.draftId || S.noDraft || (!S.dirty && !force)) return true;
+  const state = draftState();
+  if (!force && state === draftLast && draftBytesRef === S.bytes) return true;
+  while (draftBusy) await new Promise((r) => setTimeout(r, 50));
+  draftBusy = true;
+  try {
+    const bytes = S.bytes;
+    if (draftBytesRef !== bytes) {
+      await invoke("draft_write", bytes, draftHeaders("pdf"));
+      draftBytesRef = bytes;
+    }
+    await invoke("draft_write", enc(state), draftHeaders("state"));
+    const meta = {
+      id: S.draftId, path: S.path, name: S.name, savedAt: Date.now(),
+      pages: S.pages.length, origSize: S.origSize, origFp: S.origFp,
+    };
+    await invoke("draft_write", enc(JSON.stringify(meta)), draftHeaders("meta"));
+    draftLast = state;
+    showDraftState(meta.savedAt);
+    return true;
+  } catch (e) {
+    console.warn("draft", e);
+    showDraftState(false);
+    return false;
+  } finally {
+    draftBusy = false;
+  }
+}
+
+async function discardDraft() {
+  if (!S.draftId) return;
+  while (draftBusy) await new Promise((r) => setTimeout(r, 50));
+  await invoke("draft_delete", { id: S.draftId }).catch(() => {});
+  draftLast = "";
+  draftBytesRef = null;
+  showDraftState(null);
+}
+
+async function listDrafts() {
+  try {
+    return (await invoke("draft_list")).map((j) => JSON.parse(j));
+  } catch {
+    return [];
+  }
+}
+
+function showDraftState(t) {
+  const el = $("#draft-state");
+  el.classList.toggle("hidden", t == null);
+  el.classList.toggle("err", t === false);
+  if (t === false) el.textContent = "Draft gagal disimpan";
+  else if (t) {
+    const d = new Date(t);
+    el.textContent = `Draft tersimpan ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  }
+}
+
+function timeAgo(t) {
+  const s = (Date.now() - t) / 1000;
+  if (s < 60) return "baru saja";
+  if (s < 3600) return `${Math.floor(s / 60)} menit lalu`;
+  const d = new Date(t);
+  const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  if (s < 86400 && d.getDate() === new Date().getDate()) return `hari ini ${hm}`;
+  if (s < 2 * 86400) return `kemarin ${hm}`;
+  return `${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()} ${hm}`;
+}
+
+/** Open a draft: its own copy of the PDF plus all edits. */
+async function resumeDraft(meta) {
+  let bytes, st;
+  try {
+    bytes = new Uint8Array(await invoke("draft_read", { id: meta.id, kind: "pdf" }));
+    st = JSON.parse(new TextDecoder().decode(new Uint8Array(await invoke("draft_read", { id: meta.id, kind: "state" }))));
+  } catch (e) {
+    toast(`Draft tidak bisa dibuka: ${e}`, true, 5000);
+    await invoke("draft_delete", { id: meta.id }).catch(() => {});
+    renderDraftList();
+    return false;
+  }
+  if (!(await loadPdf(bytes, meta.path))) return false;
+  S.draftId = meta.id;
+  S.origSize = meta.origSize || 0;
+  S.origFp = meta.origFp || "";
+  uid = Math.max(uid, st.uid || 0);
+  S.images = st.images || {};
+  S.pages = st.pages;
+  S.objects = st.objects || [];
+  S.removals = st.removals || [];
+  S.formValues = st.formValues || {};
+  S.flattenForm = !!st.flattenForm;
+  $("#flatten").checked = S.flattenForm;
+  draftBytesRef = S.bytes;
+  draftLast = draftState();
+  if (S.removals.length) await applyRemovals();
+  buildPages();
+  setDirty(true);
+  showDraftState(meta.savedAt);
+  toast("Draft dipulihkan. Simpan PDF untuk menyelesaikan.", false, 4000);
+  return true;
+}
+
+/** "Lanjutkan pekerjaan" on the start screen. */
+async function renderDraftList() {
+  const box = $("#draft-list");
+  const drafts = S.pdf ? [] : await listDrafts();
+  box.classList.toggle("hidden", !drafts.length);
+  box.querySelector(".dl-items").innerHTML = drafts.map((m) => `
+    <div class="dl-item" data-id="${m.id}" role="button" tabindex="0">
+      ${ICONS.history}
+      <div class="dl-txt"><b></b><span>${m.pages} halaman · ${timeAgo(m.savedAt)}</span></div>
+      <button class="icon-btn sm dl-del" data-del="${m.id}" data-tip="Hapus draft">${ICONS.x}</button>
+    </div>`).join("");
+  // file names go in as text, never as HTML
+  box.querySelectorAll(".dl-item").forEach((el, i) => { el.querySelector("b").textContent = drafts[i].name; el.title = drafts[i].path; });
+  box.onclick = async (e) => {
+    const del = e.target.closest("[data-del]");
+    if (del) {
+      e.stopPropagation();
+      if (await ask("Hapus draft ini? Perubahannya tidak bisa dipulihkan.", { title: "PDFee", kind: "warning" })) {
+        await invoke("draft_delete", { id: del.dataset.del }).catch(() => {});
+        renderDraftList();
+      }
+      return;
+    }
+    const item = e.target.closest(".dl-item");
+    const meta = item && drafts.find((m) => m.id === item.dataset.id);
+    if (meta) resumeDraft(meta);
+  };
+}
+
+setInterval(() => { if (S.dirty) flushDraft(); }, 2500);
 
 // ---------------------------------------------------------------------------
 // Permanent text removal (Rust, redact.rs). The displayed document is rebuilt
@@ -1887,7 +2105,10 @@ async function savePdf({ pageIds = null } = {}) {
     const out = await buildOutput(pageIds);
     // Rust drops deleted pages for good and writes the file.
     await invoke("write_file", out.bytes, { headers: { "x-path": encodeURIComponent(path) } });
-    if (!pageIds) setDirty(false);
+    if (!pageIds) {
+      setDirty(false);
+      await discardDraft(); // everything is in the saved file now
+    }
     await reportSaved(path, out);
   } catch (e) {
     console.error(e);
@@ -2261,16 +2482,51 @@ getCurrentWebview().onDragDropEvent(async (ev) => {
 });
 
 getCurrentWindow().onCloseRequested(async (ev) => {
-  if (!S.dirty) return;
-  const ok = await ask("Perubahan belum disimpan. Tutup tanpa menyimpan?", { title: "PDFee", kind: "warning" });
-  if (!ok) ev.preventDefault();
+  if (!(await confirmDiscard())) ev.preventDefault();
 });
 
 window.addEventListener("contextmenu", (e) => { if (!e.target.isContentEditable) e.preventDefault(); });
 window.addEventListener("dragover", (e) => e.preventDefault());
 window.addEventListener("drop", (e) => e.preventDefault());
 
+// ---------------------------------------------------------------------------
+// Light / dark theme: follows the system until the user picks one with the button.
+// ---------------------------------------------------------------------------
+const THEME_KEY = "pdfee.theme";
+const systemDark = window.matchMedia("(prefers-color-scheme: dark)");
+function applyTheme(animate = false) {
+  const pref = localStorage.getItem(THEME_KEY);
+  const dark = pref ? pref === "dark" : systemDark.matches;
+  const root = document.documentElement;
+  const swap = () => {
+    // Switch everything in one frame: per-element colour transitions made text flicker
+    // (nested elements inherit the colour and each restarts its own transition).
+    root.classList.add("no-anim");
+    root.dataset.theme = dark ? "dark" : "light";
+    const btn = $("#btn-theme");
+    btn.innerHTML = `<i class="ico">${dark ? ICONS.sun : ICONS.moon}</i>`;
+    btn.dataset.tip = dark ? "Mode terang" : "Mode gelap";
+    void root.offsetWidth;
+    requestAnimationFrame(() => root.classList.remove("no-anim"));
+  };
+  // A single smooth cross-fade of the whole window when the webview supports it.
+  if (animate && document.startViewTransition) document.startViewTransition(swap);
+  else swap();
+  // the window's title bar follows too (null = follow the system)
+  getCurrentWindow().setTheme(pref ? (dark ? "dark" : "light") : null).catch(() => {});
+}
+$("#btn-theme").addEventListener("click", () => {
+  const dark = document.documentElement.dataset.theme === "dark";
+  // back to "follow the system" when the choice matches it again
+  if (!dark === systemDark.matches) localStorage.removeItem(THEME_KEY);
+  else localStorage.setItem(THEME_KEY, dark ? "light" : "dark");
+  applyTheme(true);
+});
+systemDark.addEventListener("change", () => { if (!localStorage.getItem(THEME_KEY)) applyTheme(true); });
+applyTheme();
+
 refreshUi();
+renderDraftList();
 
 // "Open with PDFee" from the file manager passes the PDF path as an argument.
 invoke("initial_files").then((files) => files.length && openPaths(files)).catch(() => {});

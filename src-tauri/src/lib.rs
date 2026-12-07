@@ -1,4 +1,5 @@
 pub mod compress;
+pub mod drafts;
 pub mod redact;
 
 use std::fs;
@@ -140,6 +141,36 @@ fn write_file(request: Request<'_>) -> Result<(), String> {
     })
 }
 
+/// Save one part of a draft. Headers `x-id` and `x-kind` (meta | state | pdf); body = data.
+#[tauri::command]
+async fn draft_write(app: tauri::AppHandle, request: Request<'_>) -> Result<(), String> {
+    let path = drafts::file(&app, &header(&request, "x-id")?, &header(&request, "x-kind")?)?;
+    let data = body(&request)?.to_vec();
+    tauri::async_runtime::spawn_blocking(move || drafts::write(&path, &data))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn draft_read(app: tauri::AppHandle, id: String, kind: String) -> Result<Response, String> {
+    let path = drafts::file(&app, &id, &kind)?;
+    let data = tauri::async_runtime::spawn_blocking(move || fs::read(path))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|_| "draft tidak ditemukan".to_string())?;
+    Ok(Response::new(data))
+}
+
+#[tauri::command]
+fn draft_list(app: tauri::AppHandle) -> Result<Vec<String>, String> {
+    drafts::list(&app)
+}
+
+#[tauri::command]
+fn draft_delete(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    drafts::remove(&app, &id)
+}
+
 /// PDF paths passed on the command line ("Open with PDFee" from the file manager).
 #[tauri::command]
 fn initial_files() -> Vec<String> {
@@ -172,7 +203,7 @@ pub fn run() {
     migrate_old_data();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![read_file, prepare_pdf, redact_pdf, compress_pdf, write_file, initial_files])
+        .invoke_handler(tauri::generate_handler![read_file, prepare_pdf, redact_pdf, compress_pdf, write_file, initial_files, draft_write, draft_read, draft_list, draft_delete])
         .run(tauri::generate_context!())
         .expect("error while running PDFee");
 }
