@@ -9,6 +9,7 @@ import { setupSignatureDialog } from "./signature.js";
 import { FONTS, LINE_HEIGHT, guessFont } from "./fonts.js";
 import { ICONS, hydrateIcons } from "./icons.js";
 import { setupStampMenu, HIGHLIGHT_COLORS } from "./stamps.js";
+import { loadWidgets, makeFieldEl, syncFieldEls } from "./forms.js";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -47,6 +48,10 @@ const S = {
   editing: null,
   pending: null,
   clipboard: null,
+  formValues: {},       // form field name -> value (only fields the user changed)
+  flattenForm: false,
+  widgets: new Map(),   // source page index -> widgets (form fields)
+  formSession: null,
   selPages: new Set(),  // pages selected in the sidebar
   selAnchor: null,
   currentPage: null,
@@ -84,7 +89,7 @@ const toHex = (r, g, b) => `#${[r, g, b].map((v) => v.toString(16).padStart(2, "
 // ---------------------------------------------------------------------------
 // Undo / redo
 // ---------------------------------------------------------------------------
-const snapshot = () => JSON.stringify({ pages: S.pages, objects: S.objects, removals: S.removals });
+const snapshot = () => JSON.stringify({ pages: S.pages, objects: S.objects, removals: S.removals, formValues: S.formValues });
 
 function pushUndo() {
   S.undo.push(snapshot());
@@ -100,11 +105,14 @@ async function restore(snap) {
   S.pages = st.pages;
   S.objects = st.objects;
   S.removals = st.removals;
+  const formChanged = JSON.stringify(st.formValues || {}) !== JSON.stringify(S.formValues);
+  S.formValues = st.formValues || {};
+  S.formSession = null;
   S.selected = null;
   S.editing = null;
   if (removalsChanged) await applyRemovals();
   if (pagesChanged) buildPages();
-  else S.pages.forEach((p) => { renderObjects(p.id); renderTextBoxes(p.id); });
+  else S.pages.forEach((p) => { renderObjects(p.id); renderTextBoxes(p.id); if (formChanged) renderFormLayer(p.id); });
   refreshUi();
 }
 
@@ -274,6 +282,10 @@ async function loadPdf(bytes, path) {
   S.selected = null;
   S.editing = null;
   S.textCache.clear();
+  S.formValues = {};
+  S.flattenForm = false;
+  S.widgets = new Map();
+  S.formSession = null;
   S.selPages.clear();
   S.selAnchor = null;
   document.body.classList.remove("no-doc");
@@ -283,6 +295,7 @@ async function loadPdf(bytes, path) {
   buildPages();
   $("#viewer").scrollTop = 0;
   refreshUi();
+  countFormFields();
   return true;
 }
 
@@ -361,6 +374,7 @@ function buildPages() {
     observer.observe(div);
     renderObjects(entry.id);
     renderTextBoxes(entry.id);
+    renderFormLayer(entry.id);
   });
   buildThumbs();
   refreshUi();
@@ -804,9 +818,17 @@ function makeObjEl(o) {
       el.innerHTML = `<svg viewBox="0 0 ${o.w0} ${o.h0}" preserveAspectRatio="none"><g fill="none" stroke="${o.color}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round">${lines}</g></svg>`;
     }
   }
+  if (o.angle) el.style.transform = `rotate(${o.angle}deg)`;
   if (S.selected === o.id && S.editing !== o.id) {
     el.classList.add("sel");
-    el.insertAdjacentHTML("beforeend", ["nw", "ne", "sw", "se"].map((d) => `<div class="handle ${d}" data-dir="${d}"></div>`).join(""));
+    const corners = ["nw", "ne", "sw", "se"];
+    if (ROTATABLE.has(o.type)) {
+      // a visible rotate knob below the object (the toolbar sits above it), plus
+      // invisible zones just outside the corners for those used to rotating there
+      el.insertAdjacentHTML("beforeend", corners.map((d) => `<div class="rot-zone ${d}"></div>`).join("")
+        + `<div class="rot-stem"></div><div class="rot-zone knob" data-tip="Tarik untuk memutar · Shift = per 15°">${ICONS.rotr}</div>`);
+    }
+    el.insertAdjacentHTML("beforeend", corners.map((d) => `<div class="handle ${d}" data-dir="${d}"></div>`).join(""));
   }
   return el;
 }
@@ -1064,6 +1086,56 @@ async function editExistingText(pageId, it, div) {
 }
 
 // ---------------------------------------------------------------------------
+// Form fields: real inputs over the PDF's fillable fields
+// ---------------------------------------------------------------------------
+async function widgetsOf(src) {
+  if (!S.widgets.has(src)) S.widgets.set(src, await loadWidgets(S.origPages[src]).catch(() => []));
+  return S.widgets.get(src);
+}
+
+const fieldValue = (w) => (w.name in S.formValues ? S.formValues[w.name] : w.initial);
+
+async function renderFormLayer(pageId) {
+  const entry = entryOf(pageId);
+  if (!entry) return;
+  const widgets = await widgetsOf(entry.src);
+  const div = pageEl(pageId);
+  if (!div) return;
+  const overlay = div.querySelector(".overlay");
+  overlay.querySelector(".form-layer")?.remove();
+  if (!widgets.length) return;
+  const layer = document.createElement("div");
+  layer.className = "form-layer";
+  const vp = viewportOf(entry);
+  for (const w of widgets) {
+    const [x1, y1, x2, y2] = vp.convertToViewportRectangle(w.rect);
+    const box = { x: Math.min(x1, x2), y: Math.min(y1, y2), w: Math.abs(x2 - x1), h: Math.abs(y2 - y1) };
+    layer.appendChild(makeFieldEl(w, box, S.zoom, fieldValue(w), (v) => setFieldValue(w, v)));
+  }
+  overlay.prepend(layer); // below signatures/stamps placed on the page
+}
+
+function setFieldValue(w, v) {
+  // one undo step per field while typing; every click on a box is its own step
+  const continuous = w.kind === "text" || w.kind === "textarea";
+  if (!continuous || S.formSession !== w.name) pushUndo();
+  S.formSession = continuous ? w.name : null;
+  S.formValues[w.name] = v;
+  syncFieldEls($("#pages"), w, v);
+  setDirty(true);
+}
+
+async function countFormFields() {
+  let n = 0;
+  const names = new Set();
+  for (let i = 0; i < S.origPages.length; i++) (await widgetsOf(i)).forEach((w) => names.add(w.name));
+  n = names.size;
+  $("#form-chip").classList.toggle("hidden", !n);
+  $("#form-count").textContent = `${n} kolom formulir`;
+  $("#flatten").checked = S.flattenForm;
+}
+
+// ---------------------------------------------------------------------------
 // Pointer interaction
 // ---------------------------------------------------------------------------
 function pagePoint(overlay, e) {
@@ -1078,12 +1150,17 @@ function attachOverlay(overlay, pageId) {
     const [px, py] = pagePoint(overlay, e);
 
     if (hitObj && hitObj.dataset.id === S.editing) return; // caret placement inside edited text
+    if (e.target.closest(".fld")) return; // typing into a form field
 
     if (S.tool === "place" && S.pending) {
       e.preventDefault();
       return placePending(pageId, px, py, e.shiftKey);
     }
 
+    if (e.target.closest(".rot-zone") && hitObj) {
+      e.preventDefault();
+      return startRotate(overlay, objById(hitObj.dataset.id), e);
+    }
     const handle = e.target.closest(".handle");
     if (handle && hitObj) {
       e.preventDefault();
@@ -1219,17 +1296,32 @@ function startMove(overlay, o, e, wasSelected) {
   });
 }
 
+// Rotation helpers (screen coordinates, y down; positive angle = clockwise like CSS rotate).
+const ROTATABLE = new Set(["image", "ink", "text"]);
+const rad = (deg) => (deg * Math.PI) / 180;
+function rot([x, y], deg) {
+  const c = Math.cos(rad(deg)), s = Math.sin(rad(deg));
+  return [x * c - y * s, x * s + y * c];
+}
+
+/**
+ * Resize from a corner. Works for rotated objects too: the opposite corner stays fixed and
+ * the pointer is measured along the object's own (rotated) axes.
+ */
 function startResize(overlay, o, dir, e) {
   pushUndo();
   hideCtxbar();
-  const start = { x: o.x, y: o.y, w: o.w, h: o.h, size: o.size };
-  const ax = dir.includes("w") ? o.x + o.w : o.x;
-  const ay = dir.includes("n") ? o.y + o.h : o.y;
+  const start = { w: o.w, h: o.h, size: o.size };
+  const ang = o.angle || 0;
+  const sx = dir.includes("w") ? -1 : 1, sy = dir.includes("n") ? -1 : 1;
+  const c0 = [o.x + o.w / 2, o.y + o.h / 2];
+  const a = rot([(-sx * o.w) / 2, (-sy * o.h) / 2], ang);
+  const anchor = [c0[0] + a[0], c0[1] + a[1]];
   const aspect = o.w / o.h;
   dragLoop((ev) => {
-    const [px, py] = pagePoint(overlay, ev);
-    let w = Math.max(8, Math.abs(px - ax));
-    let h = Math.max(8, Math.abs(py - ay));
+    const p = pagePoint(overlay, ev);
+    const [dx, dy] = rot([p[0] - anchor[0], p[1] - anchor[1]], -ang);
+    let w = Math.max(8, sx * dx), h = Math.max(8, sy * dy);
     const keep = o.type === "text" || ((o.type === "image" || o.type === "ink") && !ev.shiftKey);
     if (keep) {
       if (w / h > aspect) h = w / aspect;
@@ -1243,10 +1335,47 @@ function startResize(overlay, o, dir, e) {
       o.w = w;
       o.h = h;
     }
-    o.x = dir.includes("w") ? ax - w : ax;
-    o.y = dir.includes("n") ? ay - h : ay;
+    const off = rot([(sx * w) / 2, (sy * h) / 2], ang);
+    o.x = anchor[0] + off[0] - w / 2;
+    o.y = anchor[1] + off[1] - h / 2;
     updateObj(o);
   }, () => refreshUi());
+}
+
+/** Rotate by dragging just outside a corner. Shift = 15° steps; snaps to right angles. */
+function startRotate(overlay, o, e) {
+  pushUndo();
+  hideCtxbar();
+  const c = [o.x + o.w / 2, o.y + o.h / 2];
+  const p0 = pagePoint(overlay, e);
+  const a0 = Math.atan2(p0[1] - c[1], p0[0] - c[0]);
+  const ang0 = o.angle || 0;
+  const badge = document.createElement("div");
+  badge.className = "angle-badge";
+  document.body.appendChild(badge);
+  document.body.classList.add("rotating");
+  dragLoop((ev) => {
+    const p = pagePoint(overlay, ev);
+    let ang = ang0 + ((Math.atan2(p[1] - c[1], p[0] - c[0]) - a0) * 180) / Math.PI;
+    ang = ((ang % 360) + 360) % 360;
+    if (ev.shiftKey) ang = Math.round(ang / 15) * 15;
+    else {
+      const near = Math.round(ang / 90) * 90;
+      if (Math.abs(ang - near) < 4) ang = near;
+    }
+    ang %= 360;
+    o.angle = Math.round(ang * 10) / 10;
+    const el = objEl(o.id);
+    if (el) el.style.transform = o.angle ? `rotate(${o.angle}deg)` : "";
+    badge.textContent = `${Math.round(o.angle > 180 ? o.angle - 360 : o.angle)}°`;
+    badge.style.transform = `translate(${ev.clientX + 16}px, ${ev.clientY + 16}px)`;
+  }, () => {
+    badge.remove();
+    document.body.classList.remove("rotating");
+    if (!o.angle) delete o.angle;
+    updateObj(o);
+    refreshUi();
+  });
 }
 
 function drawRect(overlay, pageId, x0, y0, e) {
@@ -1574,6 +1703,10 @@ function buildCtxbar() {
   } else if (kind === "image") {
     html += `<span class="label">Tanda tangan / gambar</span>`;
   }
+  if (o && ROTATABLE.has(o.type)) {
+    const shown = o.angle ? Math.round(o.angle > 180 ? o.angle - 360 : o.angle) : 0;
+    html += `<span class="ctx-sep"></span><button data-act="unrotate" class="angle-btn ${shown ? "on" : ""}" data-tip="${shown ? "Klik untuk kembali lurus" : "Seret di luar pojok objek untuk memutar"}">${ICONS.rotr}<span>${shown}°</span></button>`;
+  }
   if (o) {
     html += `<span class="ctx-sep"></span>
       <button data-act="front" data-tip="Bawa ke depan">${ICONS.front}</button>
@@ -1637,6 +1770,7 @@ function bindCtxbar() {
       case "dup": return o && duplicate(o);
       case "del": return deleteSelected();
       case "cancel-place": return setTool("select");
+      case "unrotate": return o && o.angle && applyProp((x) => delete x.angle);
     }
   });
   bar.addEventListener("change", (e) => {
@@ -1769,6 +1903,11 @@ function bindTooltips() {
 // Wiring
 // ---------------------------------------------------------------------------
 hydrateIcons();
+document.addEventListener("focusout", (e) => { if (e.target.closest?.(".fld")) S.formSession = null; });
+$("#flatten").addEventListener("change", (e) => {
+  S.flattenForm = e.target.checked;
+  setDirty(true);
+});
 $("#pw-toggle").addEventListener("click", () => {
   const i = $("#pw-input");
   i.type = i.type === "password" ? "text" : "password";

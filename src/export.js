@@ -1,7 +1,8 @@
 // Applies the editor's changes to the PDF with pdf-lib, fully in memory.
 // The document is edited in place (not copied page by page), so bookmarks, links and
 // form fields survive. Deleted pages are dropped for good by the Rust finalize step.
-import { PDFDocument, rgb, degrees, LineCapStyle, BlendMode } from "pdf-lib";
+import { PDFDocument, rgb, degrees, LineCapStyle, BlendMode, StandardFonts } from "pdf-lib";
+import { applyFormValues } from "./forms.js";
 import fontkit from "@pdf-lib/fontkit";
 import { FONTS, LINE_HEIGHT, styleKey } from "./fonts.js";
 
@@ -85,6 +86,16 @@ export async function buildPdf(S, bytes, loadFallback) {
     const rot = degrees(rotation);
 
     for (const o of S.objects.filter((o) => o.page === entry.id)) {
+      // Rotated objects (angle in degrees, clockwise on screen) turn around their centre.
+      const ang = o.angle || 0;
+      const cx = o.x + o.w / 2, cy = o.y + o.h / 2;
+      const turn = (x, y) => {
+        if (!ang) return [x, y];
+        const c = Math.cos((ang * Math.PI) / 180), s = Math.sin((ang * Math.PI) / 180);
+        const dx = x - cx, dy = y - cy;
+        return [cx + dx * c - dy * s, cy + dx * s + dy * c];
+      };
+      const objRot = degrees(rotation - ang);
       if (o.type === "rect") {
         const [x, y] = toPdf(o.x, o.y + o.h);
         page.drawRectangle({ x, y, width: o.w, height: o.h, color: hexToRgb(o.color), rotate: rot });
@@ -104,14 +115,14 @@ export async function buildPdf(S, bytes, loadFallback) {
           img = await doc.embedPng(dataUrlToBytes(S.images[o.img]));
           imgCache.set(o.img, img);
         }
-        const [x, y] = toPdf(o.x, o.y + o.h);
-        page.drawImage(img, { x, y, width: o.w, height: o.h, rotate: rot });
+        const [x, y] = toPdf(...turn(o.x, o.y + o.h));
+        page.drawImage(img, { x, y, width: o.w, height: o.h, rotate: objRot });
       } else if (o.type === "ink") {
         const sx = o.w / o.w0, sy = o.h / o.h0;
         const color = hexToRgb(o.color);
         const thickness = o.width * Math.min(sx, sy) || o.width;
         for (const stroke of o.strokes) {
-          const pts = stroke.map(([px, py]) => toPdf(o.x + px * sx, o.y + py * sy));
+          const pts = stroke.map(([px, py]) => toPdf(...turn(o.x + px * sx, o.y + py * sy)));
           if (pts.length === 1) pts.push([pts[0][0] + 0.01, pts[0][1]]);
           for (let k = 1; k < pts.length; k++) {
             page.drawLine({
@@ -143,14 +154,20 @@ export async function buildPdf(S, bytes, loadFallback) {
           const by = o.y + o.size * (LINE_HEIGHT * li + FONTS[o.font].baseline);
           let dx = 0;
           for (const run of runs) {
-            const [x, y] = toPdf(o.x + dx, by);
-            page.drawText(run.text, { x, y, size: o.size, font: run.font.f, color: hexToRgb(o.color), rotate: rot });
+            const [x, y] = toPdf(...turn(o.x + dx, by));
+            page.drawText(run.text, { x, y, size: o.size, font: run.font.f, color: hexToRgb(o.color), rotate: objRot });
             dx += run.font.f.widthOfTextAtSize(run.text, o.size);
           }
         }
       }
     }
   }
+
+  await applyFormValues(doc, S.formValues || {}, {
+    flatten: !!S.flattenForm,
+    getFallbackFont: async () => (await getFallback(false)).f,
+    StandardFonts,
+  });
 
   return { bytes: await doc.save(), replacedChars };
 }
