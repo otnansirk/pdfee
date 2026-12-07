@@ -1,0 +1,406 @@
+// Dialogs for the "Alat" menu: watermark, page numbers, split, password, images to PDF.
+// One <dialog id="tool-dialog"> is filled per use. Each function resolves to the user's
+// choices, or null when cancelled.
+import { ICONS } from "./icons.js";
+import { WM_DEFAULT, PN_DEFAULT, PN_FORMATS, decorItems, measureCss } from "./decor.js";
+import { FONTS } from "./fonts.js";
+
+const $ = (s, r = document) => r.querySelector(s);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const WM_COLORS = ["#c0262d", "#1a3fb0", "#137a3a", "#5b6273", "#111111"];
+
+/** Show the tool dialog; `setup(body, done)` wires it. Resolves with what done() got. */
+function modal({ icon, title, sub = "", body, okLabel, okIcon = "", danger = null, wide = false }, setup) {
+  const dlg = $("#tool-dialog");
+  dlg.classList.toggle("wide", wide);
+  dlg.innerHTML = `
+    <form class="tool-wrap" method="dialog">
+      <div class="tool-head">
+        <div class="tool-icon">${ICONS[icon] || ""}</div>
+        <div><h3>${title}</h3>${sub ? `<p class="dlg-sub">${sub}</p>` : ""}</div>
+      </div>
+      <div class="tool-body">${body}</div>
+      <p class="tool-error hidden"></p>
+      <div class="dlg-foot">
+        ${danger ? `<button type="button" class="ghost danger-text" data-act="danger">${danger}</button>` : ""}
+        <span class="spacer"></span>
+        <button type="button" class="ghost" data-act="cancel">Batal</button>
+        <button type="submit" class="primary" data-act="ok">${okIcon ? ICONS[okIcon] : ""}<span>${okLabel}</span></button>
+      </div>
+    </form>`;
+  return new Promise((resolve) => {
+    let result = null;
+    const form = $("form", dlg);
+    const done = (v) => { result = v; dlg.close(); };
+    const error = (msg) => {
+      const e = $(".tool-error", dlg);
+      e.textContent = msg || "";
+      e.classList.toggle("hidden", !msg);
+    };
+    const api = setup(form, { done, error }) || {};
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const v = api.submit ? api.submit() : true;
+      if (v != null) done(v);
+    });
+    $('[data-act="cancel"]', dlg).onclick = () => dlg.close();
+    const d = $('[data-act="danger"]', dlg);
+    if (d) d.onclick = () => done("remove");
+    dlg.addEventListener("close", () => resolve(result), { once: true });
+    dlg.showModal();
+    form.querySelector("input:not([type=hidden]):not([type=checkbox]):not([type=radio]), select")?.focus();
+  });
+}
+
+const seg = (name, options, value) => `
+  <div class="seg-row" data-seg="${name}">${options.map(([v, label]) => `
+    <button type="button" class="${String(v) === String(value) ? "on" : ""}" data-v="${v}">${label}</button>`).join("")}
+  </div>`;
+function bindSeg(root, name, onPick) {
+  const row = $(`[data-seg="${name}"]`, root);
+  row.addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-v]");
+    if (!b) return;
+    row.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
+    onPick(b.dataset.v);
+  });
+}
+const swatches = (name, colors, value) => `
+  <div class="tool-swatches" data-sw="${name}">${colors.map((c) => `
+    <button type="button" style="--c:${c}" class="${c === value ? "on" : ""}" data-c="${c}" aria-label="${c}"></button>`).join("")}
+  </div>`;
+function bindSwatches(root, name, onPick) {
+  const row = $(`[data-sw="${name}"]`, root);
+  row.addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-c]");
+    if (!b) return;
+    row.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
+    onPick(b.dataset.c);
+  });
+}
+
+/** Mini page preview with the decorations drawn like on the real page. */
+function drawPreview(box, cfg, images, page = { W: 595, H: 842 }) {
+  const k = box.clientWidth / page.W;
+  box.style.height = `${page.H * k}px`;
+  const layer = box.querySelector(".pv-layer");
+  layer.innerHTML = "";
+  const css = FONTS.Helvetica.css;
+  const items = decorItems(cfg, { W: page.W, H: page.H, index: 1, total: 8 }, (s, z, b) => measureCss(s, z, b, css));
+  for (const it of items) {
+    const el = document.createElement(it.type === "image" ? "img" : "div");
+    Object.assign(el.style, {
+      left: `${it.x * k}px`, top: `${it.y * k}px`, width: `${it.w * k}px`, height: `${it.h * k}px`,
+      opacity: it.opacity, transform: it.angle ? `rotate(${it.angle}deg)` : "",
+    });
+    if (it.type === "image") el.src = images[it.img];
+    else {
+      el.textContent = it.str;
+      Object.assign(el.style, { color: it.color, font: `${it.bold ? "bold " : ""}${it.size * k}px/${1.2} ${css}` });
+    }
+    layer.appendChild(el);
+  }
+}
+const previewHtml = `<div class="pv-page"><div class="pv-lines"><i></i><i></i><i></i><i></i><i></i><i></i><i style="width:40%"></i></div><div class="pv-layer"></div></div>`;
+
+// ---------------------------------------------------------------------------
+// Watermark
+// ---------------------------------------------------------------------------
+/**
+ * @param {object|null} current S.watermark
+ * @param {{images: object, pickImage: () => Promise<{id, ratio}|null>}} env
+ * @returns {Promise<object|"remove"|null>}
+ */
+export function watermarkDialog(current, env) {
+  const cfg = { ...WM_DEFAULT, ...(current || {}) };
+  const body = `
+    <div class="tool-grid">
+      <div class="tool-fields">
+        ${seg("kind", [["text", "Teks"], ["image", "Gambar / logo"]], cfg.kind)}
+        <div class="wm-text ${cfg.kind === "text" ? "" : "hidden"}">
+          <label class="fld-l">Teks
+            <input name="text" maxlength="60" value="${esc(cfg.text)}" placeholder="mis. RAHASIA, DRAFT, SALINAN" />
+          </label>
+          <div class="chips" data-chips>${["RAHASIA", "DRAFT", "SALINAN", "CONTOH", "JANGAN DISEBAR"].map((t) => `<button type="button">${t}</button>`).join("")}</div>
+          <div class="fld-l">Warna ${swatches("color", WM_COLORS, cfg.color)}</div>
+          <label class="fld-l">Ukuran huruf <span class="val" data-val="size"></span>
+            <input name="size" type="range" min="16" max="160" step="2" value="${cfg.size}" />
+          </label>
+        </div>
+        <div class="wm-image ${cfg.kind === "image" ? "" : "hidden"}">
+          <button type="button" class="ghost" data-pick>${ICONS.upload}<span>${cfg.img ? "Ganti gambar…" : "Pilih gambar…"}</span></button>
+          <label class="fld-l">Lebar <span class="val" data-val="imgWidth"></span>
+            <input name="imgWidth" type="range" min="0.1" max="1" step="0.05" value="${cfg.imgWidth}" />
+          </label>
+        </div>
+        <label class="fld-l">Transparansi <span class="val" data-val="opacity"></span>
+          <input name="opacity" type="range" min="0.05" max="1" step="0.05" value="${cfg.opacity}" />
+        </label>
+        <div class="fld-l">Posisi ${seg("layout", [["center", "Tengah"], ["tile", "Berulang"]], cfg.layout)}</div>
+        <div class="fld-l">Kemiringan ${seg("angle", [[-45, "Diagonal"], [0, "Datar"], [45, "Diagonal turun"]], cfg.angle)}</div>
+      </div>
+      <div class="tool-preview">${previewHtml}<p class="dlg-sub">Pratinjau · berlaku untuk semua halaman</p></div>
+    </div>`;
+  return modal({
+    icon: "watermark", title: "Watermark", sub: "Teks atau logo di setiap halaman",
+    body, okLabel: current ? "Terapkan" : "Tambahkan", danger: current ? "Hapus watermark" : null, wide: true,
+  }, (form, { error }) => {
+    const pv = $(".pv-page", form);
+    const show = () => {
+      $('[data-val="size"]', form).textContent = `${cfg.size} pt`;
+      $('[data-val="opacity"]', form).textContent = `${Math.round((1 - cfg.opacity) * 100)}%`;
+      $('[data-val="imgWidth"]', form).textContent = `${Math.round(cfg.imgWidth * 100)}%`;
+      drawPreview(pv, { watermark: cfg }, env.images);
+    };
+    bindSeg(form, "kind", (v) => {
+      cfg.kind = v;
+      $(".wm-text", form).classList.toggle("hidden", v !== "text");
+      $(".wm-image", form).classList.toggle("hidden", v !== "image");
+      show();
+    });
+    bindSeg(form, "layout", (v) => { cfg.layout = v; show(); });
+    bindSeg(form, "angle", (v) => { cfg.angle = +v; show(); });
+    bindSwatches(form, "color", (c) => { cfg.color = c; show(); });
+    form.addEventListener("input", (e) => {
+      const n = e.target.name;
+      if (n === "text") cfg.text = e.target.value;
+      else if (n) cfg[n] = +e.target.value;
+      show();
+    });
+    $("[data-chips]", form).addEventListener("click", (e) => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      cfg.text = b.textContent;
+      form.elements.text.value = cfg.text;
+      show();
+    });
+    $("[data-pick]", form).addEventListener("click", async () => {
+      const img = await env.pickImage();
+      if (!img) return;
+      cfg.img = img.id;
+      cfg.imgRatio = img.ratio;
+      $("[data-pick] span", form).textContent = "Ganti gambar…";
+      error("");
+      show();
+    });
+    requestAnimationFrame(show);
+    return {
+      submit() {
+        if (cfg.kind === "text" && !cfg.text.trim()) return error("Isi teks watermark dulu."), null;
+        if (cfg.kind === "image" && !cfg.img) return error("Pilih gambar atau logo dulu."), null;
+        return { ...cfg, text: cfg.text.trim() };
+      },
+    };
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Page numbers
+// ---------------------------------------------------------------------------
+export function pageNumberDialog(current, total) {
+  const cfg = { ...PN_DEFAULT, ...(current || {}) };
+  const posBtns = ["tl", "tc", "tr", "bl", "bc", "br"].map((p) => `
+    <button type="button" data-pos="${p}" class="${p === cfg.pos ? "on" : ""}" aria-label="${p}"><i></i></button>`).join("");
+  const body = `
+    <div class="tool-grid">
+      <div class="tool-fields">
+        <div class="fld-l">Posisi
+          <div class="pos-grid">${posBtns}</div>
+        </div>
+        <label class="fld-l">Format
+          <select name="format">${Object.entries(PN_FORMATS).map(([k, f]) => `<option value="${k}" ${k === cfg.format ? "selected" : ""}>${f.label}</option>`).join("")}</select>
+        </label>
+        <div class="row2">
+          <label class="fld-l">Mulai di halaman
+            <input name="from" type="number" min="1" max="${total}" value="${cfg.from}" />
+          </label>
+          <label class="fld-l">Nomor pertama
+            <input name="start" type="number" min="0" max="9999" value="${cfg.start}" />
+          </label>
+        </div>
+        <p class="dlg-sub hint-line">Contoh: halaman sampul tidak diberi nomor → mulai di halaman 2, nomor pertama 1.</p>
+        <label class="fld-l">Ukuran huruf <span class="val" data-val="size"></span>
+          <input name="size" type="range" min="7" max="20" step="1" value="${cfg.size}" />
+        </label>
+      </div>
+      <div class="tool-preview">${previewHtml}<p class="dlg-sub">Pratinjau halaman 2</p></div>
+    </div>`;
+  return modal({
+    icon: "hash", title: "Nomor halaman", sub: `${total} halaman`,
+    body, okLabel: current ? "Terapkan" : "Tambahkan", danger: current ? "Hapus nomor" : null, wide: true,
+  }, (form, { error }) => {
+    const pv = $(".pv-page", form);
+    const show = () => {
+      $('[data-val="size"]', form).textContent = `${cfg.size} pt`;
+      drawPreview(pv, { pageNumbers: { ...cfg, from: Math.min(cfg.from, 2) } }, {});
+    };
+    $(".pos-grid", form).addEventListener("click", (e) => {
+      const b = e.target.closest("[data-pos]");
+      if (!b) return;
+      cfg.pos = b.dataset.pos;
+      form.querySelectorAll("[data-pos]").forEach((x) => x.classList.toggle("on", x === b));
+      show();
+    });
+    form.addEventListener("input", (e) => {
+      const n = e.target.name;
+      if (n === "format") cfg.format = e.target.value;
+      else if (n) cfg[n] = +e.target.value;
+      show();
+    });
+    requestAnimationFrame(show);
+    return {
+      submit() {
+        if (!(cfg.from >= 1 && cfg.from <= total)) return error(`"Mulai di halaman" harus antara 1 dan ${total}.`), null;
+        if (!(cfg.start >= 0)) return error("Nomor pertama tidak valid."), null;
+        return { ...cfg, from: Math.round(cfg.from), start: Math.round(cfg.start) };
+      },
+    };
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Split
+// ---------------------------------------------------------------------------
+/** "1-3, 5, 7-9" → [[1,3],[5,5],[7,9]] (1-based, inclusive); throws a readable message. */
+export function parseRanges(text, total) {
+  const parts = text.split(/[,;\s]+/).filter(Boolean);
+  if (!parts.length) throw new Error("Isi rentang halaman, mis. 1-3, 4-8.");
+  return parts.map((p) => {
+    const m = p.match(/^(\d+)(?:-(\d+))?$/);
+    if (!m) throw new Error(`"${p}" bukan rentang yang valid. Contoh: 1-3, 5, 7-9`);
+    const a = +m[1], b = m[2] ? +m[2] : a;
+    if (a < 1 || b > total || a > b) throw new Error(`Rentang "${p}" di luar halaman 1–${total}.`);
+    return [a, b];
+  });
+}
+
+export function splitDialog(total) {
+  const st = { mode: total > 1 ? "each" : "ranges", n: 2, ranges: total > 3 ? `1-${Math.ceil(total / 2)}, ${Math.ceil(total / 2) + 1}-${total}` : "1" };
+  const body = `
+    <div class="tool-fields">
+      ${seg("mode", [["each", "Per halaman"], ["every", "Setiap N halaman"], ["ranges", "Rentang sendiri"]], st.mode)}
+      <label class="fld-l mode-every hidden">Jumlah halaman per file
+        <input name="n" type="number" min="1" max="${total}" value="${st.n}" />
+      </label>
+      <label class="fld-l mode-ranges hidden">Rentang halaman
+        <input name="ranges" value="${st.ranges}" placeholder="mis. 1-3, 4-8, 9" />
+      </label>
+      <div class="split-summary"></div>
+    </div>`;
+  return modal({
+    icon: "split", title: "Pisah PDF", sub: `${total} halaman · tiap bagian disimpan sebagai file sendiri`,
+    body, okLabel: "Pilih folder & simpan…", okIcon: "save",
+  }, (form, { error }) => {
+    const compute = () => {
+      if (st.mode === "each") return Array.from({ length: total }, (_, i) => [i + 1, i + 1]);
+      if (st.mode === "every") {
+        const n = Math.max(1, Math.floor(st.n) || 1);
+        const out = [];
+        for (let a = 1; a <= total; a += n) out.push([a, Math.min(total, a + n - 1)]);
+        return out;
+      }
+      return parseRanges(st.ranges, total);
+    };
+    const show = () => {
+      form.querySelector(".mode-every").classList.toggle("hidden", st.mode !== "every");
+      form.querySelector(".mode-ranges").classList.toggle("hidden", st.mode !== "ranges");
+      const box = form.querySelector(".split-summary");
+      try {
+        const r = compute();
+        error("");
+        const shown = r.slice(0, 8).map(([a, b]) => `<span>${a === b ? `hal. ${a}` : `hal. ${a}–${b}`}</span>`).join("");
+        box.innerHTML = `<b>${r.length} file</b>${shown}${r.length > 8 ? `<span>+${r.length - 8} lagi</span>` : ""}`;
+      } catch (e) {
+        box.innerHTML = "";
+      }
+    };
+    bindSeg(form, "mode", (v) => { st.mode = v; show(); });
+    form.addEventListener("input", (e) => {
+      if (e.target.name === "n") st.n = +e.target.value;
+      if (e.target.name === "ranges") st.ranges = e.target.value;
+      show();
+    });
+    show();
+    return {
+      submit() {
+        try {
+          return compute();
+        } catch (e) {
+          error(e.message);
+          return null;
+        }
+      },
+    };
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Password
+// ---------------------------------------------------------------------------
+export function protectDialog() {
+  const body = `
+    <div class="tool-fields">
+      <label class="fld-l">Password
+        <span class="pw-field"><input name="pw" type="password" autocomplete="new-password" placeholder="Minimal 4 karakter" />
+          <button type="button" class="icon-btn sm" data-eye aria-label="Tampilkan password">${ICONS.eye}</button></span>
+      </label>
+      <label class="fld-l">Ulangi password
+        <input name="pw2" type="password" autocomplete="new-password" />
+      </label>
+      <div class="pw-meter"><i></i></div>
+      <div class="fld-l">Penerima boleh
+        <label class="chk"><input name="print" type="checkbox" checked /> Mencetak</label>
+        <label class="chk"><input name="copy" type="checkbox" checked /> Menyalin teks</label>
+      </div>
+      <p class="dlg-sub hint-line">Enkripsi AES-256. Simpan password ini baik-baik: file tidak bisa dibuka tanpanya, dan tidak ada cara memulihkannya.</p>
+    </div>`;
+  return modal({
+    icon: "lock", title: "Simpan dengan password", sub: "Salinan PDF yang hanya bisa dibuka dengan password",
+    body, okLabel: "Simpan…", okIcon: "save",
+  }, (form, { error }) => {
+    const pw = form.elements.pw, pw2 = form.elements.pw2;
+    $("[data-eye]", form).onclick = () => {
+      const t = pw.type === "password" ? "text" : "password";
+      pw.type = t;
+      pw2.type = t;
+    };
+    form.addEventListener("input", () => {
+      const v = pw.value;
+      const score = (v.length >= 8) + (v.length >= 12) + (/[A-Z]/.test(v) && /[a-z]/.test(v)) + /\d/.test(v) + /[^A-Za-z0-9]/.test(v);
+      const m = $(".pw-meter", form);
+      m.dataset.level = !v ? "" : score <= 1 ? "weak" : score <= 3 ? "ok" : "strong";
+      m.dataset.label = !v ? "" : score <= 1 ? "Lemah" : score <= 3 ? "Cukup" : "Kuat";
+      error("");
+    });
+    return {
+      submit() {
+        if (pw.value.length < 4) return error("Password minimal 4 karakter."), null;
+        if (pw.value !== pw2.value) return error("Password tidak sama."), null;
+        return { password: pw.value, print: form.elements.print.checked, copy: form.elements.copy.checked };
+      },
+    };
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Images to PDF
+// ---------------------------------------------------------------------------
+export function imagesDialog(count, hasDoc) {
+  const st = { size: "a4", margin: "small", target: hasDoc ? "append" : "new" };
+  const body = `
+    <div class="tool-fields">
+      <div class="fld-l">Ukuran halaman ${seg("size", [["a4", "A4"], ["letter", "Letter"], ["fit", "Sesuai gambar"]], st.size)}</div>
+      <div class="fld-l">Margin ${seg("margin", [["none", "Tanpa"], ["small", "Kecil"], ["big", "Lebar"]], st.margin)}</div>
+      ${hasDoc ? `<div class="fld-l">Tambahkan ke ${seg("target", [["append", "Dokumen ini (di akhir)"], ["new", "Dokumen baru"]], st.target)}</div>` : ""}
+      <p class="dlg-sub hint-line">Orientasi tiap halaman (tegak/mendatar) mengikuti gambarnya. Foto dari HP diputar otomatis.</p>
+    </div>`;
+  return modal({
+    icon: "image", title: "Gambar ke PDF", sub: `${count} gambar · satu gambar per halaman`,
+    body, okLabel: "Buat PDF",
+  }, (form) => {
+    bindSeg(form, "size", (v) => (st.size = v));
+    bindSeg(form, "margin", (v) => (st.margin = v));
+    if (hasDoc) bindSeg(form, "target", (v) => (st.target = v));
+    return { submit: () => ({ ...st }) };
+  });
+}

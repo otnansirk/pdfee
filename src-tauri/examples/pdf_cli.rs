@@ -28,6 +28,11 @@ fn main() {
             std::fs::write(&a[4], out).unwrap();
             println!("{} ({} ms)", serde_json::to_string(&report).unwrap(), t.elapsed().as_millis());
         }
+        "protect" => {
+            let out = pdfee_lib::redact::protect(&read(&a[2]), &a[3], a[4].contains("print"), a[4].contains("copy")).unwrap();
+            std::fs::write(&a[5], out).unwrap();
+            println!("ok");
+        }
         _ => eprintln!("unknown command"),
     }
 }

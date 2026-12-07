@@ -772,3 +772,49 @@ pub fn decrypt(pdf: &[u8], password: &str) -> Result<Option<Vec<u8>>, String> {
     doc.save_to(&mut out).map_err(|e| e.to_string())?;
     Ok(Some(out))
 }
+
+/// Lock the PDF with a password (AES-256, readable by every current PDF viewer).
+/// The owner password is random, so the chosen restrictions (print / copy) can't be lifted
+/// with the open password.
+pub fn protect(pdf: &[u8], password: &str, allow_print: bool, allow_copy: bool) -> Result<Vec<u8>, String> {
+    use lopdf::encryption::crypt_filters::{Aes256CryptFilter, CryptFilter};
+    use lopdf::{EncryptionState, EncryptionVersion, Permissions};
+    use std::sync::Arc;
+
+    if password.is_empty() {
+        return Err("password kosong".into());
+    }
+    let mut doc = Document::load_mem(pdf).map_err(|e| format!("PDF tidak bisa dibaca: {e}"))?;
+    drop_dead_pages(&mut doc);
+    doc.compress();
+
+    let mut perms = Permissions::FILLABLE | Permissions::COPYABLE_FOR_ACCESSIBILITY;
+    if allow_print {
+        perms |= Permissions::PRINTABLE | Permissions::PRINTABLE_IN_HIGH_QUALITY;
+    }
+    if allow_copy {
+        perms |= Permissions::COPYABLE;
+    }
+    let mut key = [0u8; 32];
+    getrandom::fill(&mut key).map_err(|e| e.to_string())?;
+    let mut owner = [0u8; 24];
+    getrandom::fill(&mut owner).map_err(|e| e.to_string())?;
+    let owner: String = owner.iter().map(|b| format!("{b:02x}")).collect();
+
+    let filter: Arc<dyn CryptFilter> = Arc::new(Aes256CryptFilter);
+    let state = EncryptionState::try_from(EncryptionVersion::V5 {
+        encrypt_metadata: true,
+        crypt_filters: BTreeMap::from([(b"StdCF".to_vec(), filter)]),
+        file_encryption_key: &key,
+        stream_filter: b"StdCF".to_vec(),
+        string_filter: b"StdCF".to_vec(),
+        owner_password: &owner,
+        user_password: password,
+        permissions: perms,
+    })
+    .map_err(|e| e.to_string())?;
+    doc.encrypt(&state).map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    doc.save_to(&mut out).map_err(|e| e.to_string())?;
+    Ok(out)
+}

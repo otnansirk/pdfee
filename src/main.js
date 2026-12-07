@@ -10,6 +10,9 @@ import { FONTS, LINE_HEIGHT, guessFont } from "./fonts.js";
 import { ICONS, hydrateIcons } from "./icons.js";
 import { setupStampMenu, HIGHLIGHT_COLORS } from "./stamps.js";
 import { loadWidgets, makeFieldEl, syncFieldEls } from "./forms.js";
+import { watermarkDialog, pageNumberDialog, splitDialog, protectDialog, imagesDialog } from "./tools.js";
+import { decorItems, measureCss } from "./decor.js";
+import { addImagePages } from "./images.js";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -49,6 +52,9 @@ const S = {
   pending: null,
   clipboard: null,
   formValues: {},       // form field name -> value (only fields the user changed)
+  watermark: null,      // see decor.js (document-wide, drawn on every page)
+  pageNumbers: null,
+  isNew: false,         // made in the app (images to PDF): no original file on disk yet
   flattenForm: false,
   widgets: new Map(),   // source page index -> widgets (form fields)
   formSession: null,
@@ -93,7 +99,10 @@ const toHex = (r, g, b) => `#${[r, g, b].map((v) => v.toString(16).padStart(2, "
 // ---------------------------------------------------------------------------
 // Undo / redo
 // ---------------------------------------------------------------------------
-const snapshot = () => JSON.stringify({ pages: S.pages, objects: S.objects, removals: S.removals, formValues: S.formValues });
+const snapshot = () => JSON.stringify({
+  pages: S.pages, objects: S.objects, removals: S.removals, formValues: S.formValues,
+  watermark: S.watermark, pageNumbers: S.pageNumbers,
+});
 
 function pushUndo() {
   S.undo.push(snapshot());
@@ -111,12 +120,14 @@ async function restore(snap) {
   S.removals = st.removals;
   const formChanged = JSON.stringify(st.formValues || {}) !== JSON.stringify(S.formValues);
   S.formValues = st.formValues || {};
+  S.watermark = st.watermark || null;
+  S.pageNumbers = st.pageNumbers || null;
   S.formSession = null;
   S.selected = null;
   S.editing = null;
   if (removalsChanged) await applyRemovals();
   if (pagesChanged) buildPages();
-  else S.pages.forEach((p) => { renderObjects(p.id); renderTextBoxes(p.id); if (formChanged) renderFormLayer(p.id); });
+  else S.pages.forEach((p) => { renderObjects(p.id); renderTextBoxes(p.id); renderDecor(p.id); if (formChanged) renderFormLayer(p.id); });
   refreshUi();
 }
 
@@ -141,7 +152,6 @@ function setDirty(v) {
   fn.classList.toggle("dirty", v && !!S.pdf);
   document.title = `${v ? "● " : ""}${S.name ? `${S.name} — ` : ""}PDFee`;
   $("#btn-save").disabled = !S.pdf;
-  $("#btn-compress").disabled = !S.pdf;
   $("#btn-undo").disabled = !S.undo.length;
   $("#btn-redo").disabled = !S.redo.length;
 }
@@ -331,6 +341,10 @@ async function loadPdf(bytes, path) {
   S.textCache.clear();
   S.formValues = {};
   S.flattenForm = false;
+  S.watermark = null;
+  S.pageNumbers = null;
+  S.isNew = false;
+  decorKeys.clear();
   S.widgets = new Map();
   S.formSession = null;
   S.selPages.clear();
@@ -373,9 +387,11 @@ const fingerprint = (bytes) => `${bytes.length}-${fnv(bytes)}`;
 
 function draftState() {
   const used = new Set(S.objects.filter((o) => o.img).map((o) => o.img));
+  if (S.watermark?.img) used.add(S.watermark.img);
   return JSON.stringify({
     v: 1, uid, pages: S.pages, objects: S.objects, removals: S.removals,
     formValues: S.formValues, flattenForm: S.flattenForm,
+    watermark: S.watermark, pageNumbers: S.pageNumbers, isNew: S.isNew,
     images: Object.fromEntries([...used].map((k) => [k, S.images[k]])),
   });
 }
@@ -477,6 +493,9 @@ async function resumeDraft(meta) {
   S.formValues = st.formValues || {};
   S.flattenForm = !!st.flattenForm;
   $("#flatten").checked = S.flattenForm;
+  S.watermark = st.watermark || null;
+  S.pageNumbers = st.pageNumbers || null;
+  S.isNew = !!st.isNew;
   draftBytesRef = S.bytes;
   draftLast = draftState();
   if (S.removals.length) await applyRemovals();
@@ -594,9 +613,11 @@ function buildPages() {
     renderObjects(entry.id);
     renderTextBoxes(entry.id);
     renderFormLayer(entry.id);
+    renderDecor(entry.id, true);
   });
   buildThumbs();
   refreshUi();
+  if (SR.open) paintSearch();
 }
 
 async function renderCanvas(div, force = false) {
@@ -2036,20 +2057,25 @@ function setZoom(z, anchor) {
 // ---------------------------------------------------------------------------
 /** Save the document, or with `pageIds` only those pages (extract) as a new PDF. */
 /** Everything that saving applies, in memory: redaction, pages, objects, forms. */
-async function buildOutput(pageIds = null) {
+async function buildOutput(pageIds = null, cache = null) {
+  const view = pageIds ? { ...S, pages: S.pages.filter((p) => pageIds.includes(p.id)), allPages: S.pages } : S;
   // 1. Permanently remove what is under "Tutup Area" boxes and the edited text runs.
-  const targets = S.removals.map(({ key, ...t }) => t);
-  const coverStart = targets.length;
-  const view = pageIds ? { ...S, pages: S.pages.filter((p) => pageIds.includes(p.id)) } : S;
-  for (const o of S.objects) {
-    if (o.type !== "rect") continue;
-    const entry = view.pages.find((p) => p.id === o.page);
-    if (!entry) continue;
-    targets.push({ page: entry.src, ...rectToUserSpace(S, entry, o), images: true, color: hexToBytes(o.color) });
+  //    With a cache (split into several files) this is done once for all pages.
+  let source = S.bytes, report = null, coverStart = 0;
+  if (cache?.source) ({ source, report, coverStart } = cache);
+  else {
+    const targets = S.removals.map(({ key, ...t }) => t);
+    coverStart = targets.length;
+    const pagesForBoxes = cache ? S.pages : view.pages;
+    for (const o of S.objects) {
+      if (o.type !== "rect") continue;
+      const entry = pagesForBoxes.find((p) => p.id === o.page);
+      if (!entry) continue;
+      targets.push({ page: entry.src, ...rectToUserSpace(S, entry, o), images: true, color: hexToBytes(o.color) });
+    }
+    if (targets.length) ({ bytes: source, report } = await redactPdf(S.bytes, targets));
+    if (cache) Object.assign(cache, { source, report, coverStart });
   }
-  let source = S.bytes;
-  let report = null;
-  if (targets.length) ({ bytes: source, report } = await redactPdf(S.bytes, targets));
   // 2. Apply pages, text, signatures, drawings and form values.
   const { bytes, replacedChars } = await buildPdf(view, source, loadFallbackFonts);
   return { bytes, replacedChars, report, coverStart };
@@ -2077,7 +2103,7 @@ async function pickSavePath(defaultPath) {
   const target = await saveDialog({ defaultPath, filters: [{ name: "PDF", extensions: ["pdf"] }] });
   if (!target) return null;
   const path = /\.pdf$/i.test(target) ? target : `${target}.pdf`;
-  if (S.path && path === S.path && !(await ask("Timpa file asli? File asli akan diganti.", { title: "PDFee", kind: "warning" }))) return null;
+  if (S.path && !S.isNew && path === S.path && !(await ask("Timpa file asli? File asli akan diganti.", { title: "PDFee", kind: "warning" }))) return null;
   return path;
 }
 
@@ -2091,12 +2117,12 @@ async function savePdf({ pageIds = null } = {}) {
   commitEditing();
   await removalQueue;
   const base = S.path ? S.path.replace(/\.pdf$/i, "") : "dokumen";
-  let suffix = "edited";
+  let suffix = S.isNew ? "" : "edited";
   if (pageIds) {
     const nums = S.pages.map((p, i) => (pageIds.includes(p.id) ? i + 1 : null)).filter(Boolean);
     suffix = `halaman-${compactRanges(nums)}`;
   }
-  const path = await pickSavePath(`${base}-${suffix}.pdf`);
+  const path = await pickSavePath(`${base}${suffix ? `-${suffix}` : ""}.pdf`);
   if (!path) return;
   const btn = $("#btn-save");
   btn.disabled = true;
@@ -2106,8 +2132,16 @@ async function savePdf({ pageIds = null } = {}) {
     // Rust drops deleted pages for good and writes the file.
     await invoke("write_file", out.bytes, { headers: { "x-path": encodeURIComponent(path) } });
     if (!pageIds) {
-      setDirty(false);
+      setDirty(false); // first, so the autosave doesn't write the draft again meanwhile
       await discardDraft(); // everything is in the saved file now
+      if (S.isNew) {
+        // a document made here now has a home on disk
+        S.isNew = false;
+        S.path = path;
+        S.name = path.split("/").pop();
+        S.draftId = draftIdFor(path);
+      }
+      setDirty(false);
     }
     await reportSaved(path, out);
   } catch (e) {
@@ -2227,6 +2261,365 @@ async function openCompress() {
     toast(saveErrorText(e), true, 6000);
   }
 }
+
+// ---------------------------------------------------------------------------
+// Watermark & page numbers on screen (same layout as the saved PDF, see decor.js)
+// ---------------------------------------------------------------------------
+const decorKeys = new Map(); // page id → what is currently drawn, to skip needless redraws
+
+function renderDecor(pageId, force = false) {
+  const div = pageEl(pageId);
+  const entry = entryOf(pageId);
+  if (!div || !entry) return;
+  const overlay = div.querySelector(".overlay");
+  let layer = overlay.querySelector(".decor-layer");
+  const cfg = { watermark: S.watermark, pageNumbers: S.pageNumbers };
+  const vp = viewportOf(entry);
+  const index = S.pages.indexOf(entry);
+  const key = JSON.stringify([cfg, index, S.pages.length, vp.width, vp.height, S.zoom]);
+  if (!force && layer && decorKeys.get(pageId) === key) return;
+  decorKeys.set(pageId, key);
+  if (!cfg.watermark && !cfg.pageNumbers) return layer?.remove();
+  if (!layer) {
+    layer = document.createElement("div");
+    layer.className = "decor-layer";
+  }
+  overlay.prepend(layer); // under signatures, stamps and cover boxes, like in the PDF
+  layer.innerHTML = "";
+  const css = FONTS.Helvetica.css, z = S.zoom;
+  const items = decorItems(cfg, { W: vp.width, H: vp.height, index, total: S.pages.length }, (str, size, b) => measureCss(str, size, b, css));
+  for (const it of items) {
+    const el = document.createElement(it.type === "image" ? "img" : "div");
+    Object.assign(el.style, {
+      left: `${it.x * z}px`, top: `${it.y * z}px`, width: `${it.w * z}px`, height: `${it.h * z}px`,
+      opacity: it.opacity, transform: it.angle ? `rotate(${it.angle}deg)` : "",
+    });
+    if (it.type === "image") el.src = S.images[it.img];
+    else {
+      el.textContent = it.str;
+      Object.assign(el.style, { color: it.color, font: `${it.bold ? "bold " : ""}${it.size * z}px/${LINE_HEIGHT} ${css}` });
+    }
+    layer.appendChild(el);
+  }
+}
+const renderAllDecor = () => S.pages.forEach((p) => renderDecor(p.id));
+
+async function editWatermark() {
+  if (!S.pdf) return;
+  commitEditing();
+  const res = await watermarkDialog(S.watermark, { images: S.images, pickImage: pickWatermarkImage });
+  if (res == null) return;
+  pushUndo();
+  S.watermark = res === "remove" ? null : res;
+  renderAllDecor();
+  toast(res === "remove" ? "Watermark dihapus." : "Watermark diterapkan ke semua halaman.");
+}
+
+async function editPageNumbers() {
+  if (!S.pdf) return;
+  commitEditing();
+  const res = await pageNumberDialog(S.pageNumbers, S.pages.length);
+  if (res == null) return;
+  pushUndo();
+  S.pageNumbers = res === "remove" ? null : res;
+  renderAllDecor();
+  toast(res === "remove" ? "Nomor halaman dihapus." : "Nomor halaman ditambahkan. Ikut menyesuaikan saat halaman diurutkan atau dihapus.", false, 4000);
+}
+
+/** A logo for the watermark: decoded by the webview (so phone photos are upright), kept as PNG. */
+async function pickWatermarkImage() {
+  const path = await openDialog({ filters: [{ name: "Gambar", extensions: ["png", "jpg", "jpeg", "PNG", "JPG", "JPEG"] }] });
+  if (!path) return null;
+  try {
+    const bytes = new Uint8Array(await invoke("read_image", { path }));
+    const url = URL.createObjectURL(new Blob([bytes]));
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    URL.revokeObjectURL(url);
+    const k = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement("canvas");
+    c.width = Math.round(img.naturalWidth * k);
+    c.height = Math.round(img.naturalHeight * k);
+    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+    const id = newId("img");
+    S.images[id] = c.toDataURL("image/png");
+    return { id, ratio: c.height / c.width };
+  } catch (e) {
+    toast(`Gambar tidak bisa dibuka: ${e}`, true, 5000);
+    return null;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Split, password, images to PDF
+// ---------------------------------------------------------------------------
+const baseName = () => (S.name || "dokumen").replace(/\.pdf$/i, "");
+
+async function splitPdf() {
+  if (!S.pdf) return;
+  commitEditing();
+  await removalQueue;
+  const ranges = await splitDialog(S.pages.length);
+  if (!ranges) return;
+  const dir = await openDialog({ directory: true, title: "Pilih folder untuk menyimpan hasil pisah", defaultPath: S.path?.replace(/\/[^/]*$/, "") });
+  if (!dir || Array.isArray(dir)) return;
+  const files = ranges.map(([a, b]) => ({ a, b, path: `${dir}/${baseName()}-hal-${a === b ? a : `${a}-${b}`}.pdf` }));
+  const exist = await invoke("existing_paths", { paths: files.map((f) => f.path) });
+  if (exist.length && !(await ask(`${exist.length} file dengan nama yang sama sudah ada di folder itu dan akan ditimpa. Lanjutkan?`, { title: "PDFee", kind: "warning" }))) return;
+  const cache = {};
+  let out = null;
+  try {
+    for (let i = 0; i < files.length; i++) {
+      toast(`Memisah… ${i + 1} / ${files.length}`, false, 60000);
+      const ids = S.pages.slice(files[i].a - 1, files[i].b).map((p) => p.id);
+      out = await buildOutput(ids, cache);
+      await invoke("write_file", out.bytes, { headers: { "x-path": encodeURIComponent(files[i].path) } });
+    }
+  } catch (e) {
+    console.error(e);
+    return toast(saveErrorText(e), true, 6000);
+  }
+  await reportSaved(dir, out, ` · ${files.length} file PDF`);
+}
+
+async function protectPdf() {
+  if (!S.pdf) return;
+  commitEditing();
+  await removalQueue;
+  const opt = await protectDialog();
+  if (!opt) return;
+  const path = await pickSavePath(`${baseName()}-terkunci.pdf`);
+  if (!path) return;
+  try {
+    toast("Mengunci & menyimpan…", false, 20000);
+    const out = await buildOutput();
+    const locked = new Uint8Array(await invoke("protect_pdf", out.bytes, {
+      headers: {
+        "x-password": encodeURIComponent(opt.password),
+        "x-perms": [opt.print && "print", opt.copy && "copy"].filter(Boolean).join(","),
+      },
+    }));
+    await invoke("write_file", locked, { headers: { "x-path": encodeURIComponent(path), "x-packed": "1" } });
+    await reportSaved(path, out, " · dikunci password");
+  } catch (e) {
+    console.error(e);
+    toast(saveErrorText(e), true, 6000);
+  }
+}
+
+const IMAGE_RE = /\.(jpe?g|png)$/i;
+
+async function imagesToPdf(paths = null) {
+  if (!paths) {
+    const picked = await openDialog({ multiple: true, filters: [{ name: "Gambar", extensions: ["jpg", "jpeg", "png", "JPG", "JPEG", "PNG"] }] });
+    paths = Array.isArray(picked) ? picked : picked ? [picked] : [];
+  }
+  if (!paths.length) return;
+  commitEditing();
+  const opts = await imagesDialog(paths.length, !!S.pdf);
+  if (!opts) return;
+  const toNew = opts.target === "new" || !S.pdf;
+  if (toNew && S.pdf && !(await confirmDiscard())) return;
+  toast("Membuat PDF dari gambar…", false, 30000);
+  const files = [];
+  const failed = [];
+  for (const path of paths) {
+    const name = path.split("/").pop();
+    try {
+      files.push({ name, bytes: new Uint8Array(await invoke("read_image", { path })) });
+    } catch {
+      failed.push(name);
+    }
+  }
+  try {
+    if (toNew) {
+      const { PDFDocument } = await import("pdf-lib");
+      const doc = await PDFDocument.create();
+      doc.setProducer("PDFee");
+      failed.push(...(await addImagePages(doc, files, opts)));
+      if (!doc.getPageCount()) return toast("Tidak ada gambar yang bisa dipakai.", true, 5000);
+      const dir = paths[0].replace(/\/[^/]*$/, "");
+      const name = paths.length === 1 ? paths[0].split("/").pop().replace(/\.[^.]+$/, "") : "gambar";
+      if (!(await loadPdf(await doc.save(), `${dir}/${name}.pdf`))) return;
+      S.isNew = true;
+      setDirty(true);
+    } else {
+      pushUndo();
+      let bad = [];
+      const srcs = await appendToDocument(async (base) => { bad = await addImagePages(base, files, opts); });
+      failed.push(...bad);
+      if (!srcs.length) {
+        S.undo.pop();
+        return toast("Tidak ada gambar yang bisa dipakai.", true, 5000);
+      }
+      const entries = srcs.map((src) => ({ id: newId("p"), src, rot: 0 }));
+      S.pages.push(...entries);
+      buildPages();
+      pageEl(entries[0].id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  } catch (e) {
+    console.error(e);
+    return toast(`Gagal membuat PDF: ${e.message || e}`, true, 6000);
+  }
+  if (failed.length) toast(`${failed.length} gambar dilewati (format tidak didukung): ${failed.slice(0, 3).join(", ")}${failed.length > 3 ? "…" : ""}`, true, 6000);
+  else toast(`${files.length} gambar jadi halaman PDF. Jangan lupa Simpan PDF.`, false, 4000);
+}
+
+// ---------------------------------------------------------------------------
+// Search (Ctrl+F): the PDF's own text plus text added in the editor
+// ---------------------------------------------------------------------------
+const SR = { open: false, hits: [], cur: -1, gen: 0 };
+
+function openSearch() {
+  if (!S.pdf) return;
+  SR.open = true;
+  $("#search-bar").classList.remove("hidden");
+  const input = $("#search-input");
+  input.focus();
+  input.select();
+  if (input.value.trim()) runSearch();
+}
+
+function closeSearch() {
+  SR.open = false;
+  SR.gen++;
+  SR.hits = [];
+  SR.cur = -1;
+  $("#search-bar").classList.add("hidden");
+  $$(".search-layer").forEach((el) => el.remove());
+}
+
+/** Box of characters a..b of a text run, measured with the matching screen font. */
+function partRect(it, a, b) {
+  const css = (FONTS[it.font] || FONTS.Helvetica).css;
+  const full = measureCss(it.str, it.size, it.bold, css) || 1;
+  const k = it.w / full;
+  const x0 = it.x + measureCss(it.str.slice(0, a), it.size, it.bold, css) * k;
+  const x1 = it.x + measureCss(it.str.slice(0, b), it.size, it.bold, css) * k;
+  return { x: x0, y: it.baseline - it.size * 0.9, w: Math.max(2, x1 - x0), h: it.size * 1.15 };
+}
+
+async function runSearch() {
+  const gen = ++SR.gen;
+  const q = $("#search-input").value.trim().toLowerCase();
+  SR.hits = [];
+  SR.cur = -1;
+  if (!q) {
+    paintSearch();
+    return;
+  }
+  const removed = new Set(S.removals.map((r) => r.key));
+  const replaced = new Set(S.objects.map((o) => o.fromText).filter(Boolean));
+  for (const entry of S.pages) {
+    const items = (await getTextItems(entry)).filter((it) => !removed.has(it.key) && !replaced.has(it.key));
+    if (gen !== SR.gen) return;
+    // the page's text as one string, so words split over several runs are still found
+    let text = "";
+    const segs = [];
+    for (const it of items) {
+      if (text && !/\s$/.test(text) && !/^\s/.test(it.str)) text += " ";
+      segs.push({ it, start: text.length });
+      text += it.str;
+    }
+    const low = text.toLowerCase();
+    for (let i = low.indexOf(q); i >= 0; i = low.indexOf(q, i + q.length)) {
+      const rects = [];
+      for (const sg of segs) {
+        const a = Math.max(i, sg.start), b = Math.min(i + q.length, sg.start + sg.it.str.length);
+        if (a < b) rects.push(partRect(sg.it, a - sg.start, b - sg.start));
+      }
+      if (rects.length) SR.hits.push({ page: entry.id, rects });
+    }
+    for (const o of S.objects) {
+      if (o.page === entry.id && o.type === "text" && o.str.toLowerCase().includes(q)) {
+        SR.hits.push({ page: entry.id, rects: [{ x: o.x, y: o.y, w: o.w, h: o.h }], angle: o.angle || 0 });
+      }
+    }
+  }
+  paintSearch();
+  if (SR.hits.length) goToHit(0);
+}
+
+function paintSearch() {
+  $$(".search-layer").forEach((el) => el.remove());
+  const q = $("#search-input").value.trim();
+  const count = $("#search-count");
+  count.classList.toggle("none", !!q && !SR.hits.length);
+  count.textContent = !q ? "" : SR.hits.length ? `${SR.cur + 1} / ${SR.hits.length}` : "Tidak ditemukan";
+  $("#search-prev").disabled = $("#search-next").disabled = SR.hits.length < 2;
+  const z = S.zoom;
+  SR.hits.forEach((h, i) => {
+    const div = pageEl(h.page);
+    if (!div) return;
+    const overlay = div.querySelector(".overlay");
+    let layer = overlay.querySelector(".search-layer");
+    if (!layer) {
+      layer = document.createElement("div");
+      layer.className = "search-layer";
+      overlay.appendChild(layer);
+    }
+    for (const r of h.rects) {
+      const el = document.createElement("i");
+      el.className = `hit${i === SR.cur ? " cur" : ""}`;
+      el.dataset.hit = i;
+      Object.assign(el.style, {
+        left: `${r.x * z - 1}px`, top: `${r.y * z - 1}px`, width: `${r.w * z + 2}px`, height: `${r.h * z + 2}px`,
+        transform: h.angle ? `rotate(${h.angle}deg)` : "",
+      });
+      layer.appendChild(el);
+    }
+  });
+}
+
+function goToHit(i) {
+  if (!SR.hits.length) return;
+  SR.cur = (i + SR.hits.length) % SR.hits.length;
+  $$(".search-layer .hit").forEach((el) => el.classList.toggle("cur", +el.dataset.hit === SR.cur));
+  $("#search-count").textContent = `${SR.cur + 1} / ${SR.hits.length}`;
+  document.querySelector(`.search-layer .hit[data-hit="${SR.cur}"]`)?.scrollIntoView({ block: "center", inline: "nearest", behavior: "smooth" });
+}
+
+let searchTimer;
+$("#search-input").addEventListener("input", () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(runSearch, 160);
+});
+$("#search-input").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    clearTimeout(searchTimer);
+    if (SR.gen && SR.hits.length) goToHit(SR.cur + (e.shiftKey ? -1 : 1));
+    else runSearch();
+  } else if (e.key === "Escape") {
+    e.preventDefault();
+    e.stopPropagation();
+    closeSearch();
+  }
+});
+$("#search-prev").addEventListener("click", () => goToHit(SR.cur - 1));
+$("#search-next").addEventListener("click", () => goToHit(SR.cur + 1));
+$("#search-close").addEventListener("click", closeSearch);
+
+// ---------------------------------------------------------------------------
+// "Alat" menu
+// ---------------------------------------------------------------------------
+$("#btn-tools").addEventListener("click", (e) => {
+  e.stopPropagation();
+  const menu = $("#tools-menu");
+  menu.querySelectorAll("[data-need-doc]").forEach((b) => (b.disabled = !S.pdf));
+  menu.classList.toggle("hidden");
+});
+$("#tools-menu").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-tool-act]");
+  if (!b || b.disabled) return;
+  $("#tools-menu").classList.add("hidden");
+  ({ search: openSearch, compress: openCompress, watermark: editWatermark, numbers: editPageNumbers, split: splitPdf, protect: protectPdf, images: () => imagesToPdf() })[b.dataset.toolAct]();
+});
+document.addEventListener("pointerdown", (e) => {
+  if (!e.target.closest(".tools-wrap")) $("#tools-menu").classList.add("hidden");
+});
+$("#btn-images-empty").addEventListener("click", () => imagesToPdf());
 
 // ---------------------------------------------------------------------------
 // Tooltips
@@ -2359,7 +2752,6 @@ $("#sel-bar").addEventListener("click", (e) => {
 $("#btn-open").addEventListener("click", pickFile);
 $("#btn-open-empty").addEventListener("click", pickFile);
 $("#btn-save").addEventListener("click", savePdf);
-$("#btn-compress").addEventListener("click", openCompress);
 $("#btn-undo").addEventListener("click", undo);
 $("#btn-redo").addEventListener("click", redo);
 $("#btn-zoom-in").addEventListener("click", () => setZoom(S.zoom + 0.1));
@@ -2391,11 +2783,13 @@ window.addEventListener("keydown", (e) => {
   const k = e.key.toLowerCase();
   if (mod && k === "s") { e.preventDefault(); return savePdf(); }
   if (mod && k === "o") { e.preventDefault(); return pickFile(); }
+  if (mod && k === "f") { e.preventDefault(); return openSearch(); }
   if (mod && (k === "=" || k === "+")) { e.preventDefault(); return setZoom(S.zoom + 0.1); }
   if (mod && k === "-") { e.preventDefault(); return setZoom(S.zoom - 0.1); }
   if (mod && k === "0") { e.preventDefault(); return setZoom(fitZoom()); }
   if (e.key === "Escape") {
     if ($("#sign-dialog").open) return;
+    if (SR.open && !S.selected && !S.editing) return closeSearch();
     if (S.editing) commitEditing();
     else if (S.selected) select(null);
     else if (S.selPages.size) clearPageSelection();
@@ -2465,7 +2859,9 @@ getCurrentWebview().onDragDropEvent(async (ev) => {
   }
   if (t !== "drop") return;
   const pdfs = ev.payload.paths.filter((p) => /\.pdf$/i.test(p));
-  if (!pdfs.length) return toast("Hanya file PDF yang bisa dibuka.", true);
+  const imgs = ev.payload.paths.filter((p) => IMAGE_RE.test(p));
+  if (!pdfs.length && imgs.length) return imagesToPdf(imgs);
+  if (!pdfs.length) return toast("Hanya file PDF atau gambar JPG/PNG yang bisa dibuka.", true);
   if (!S.pdf) return openPaths(pdfs);
   if (target.overSidebar) return insertFiles(pdfs, target.idx);
   const names = pdfs.length === 1 ? pdfs[0].split("/").pop() : `${pdfs.length} file PDF`;

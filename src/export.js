@@ -3,6 +3,7 @@
 // form fields survive. Deleted pages are dropped for good by the Rust finalize step.
 import { PDFDocument, rgb, degrees, LineCapStyle, BlendMode, StandardFonts } from "pdf-lib";
 import { applyFormValues } from "./forms.js";
+import { decorItems } from "./decor.js";
 import fontkit from "@pdf-lib/fontkit";
 import { FONTS, LINE_HEIGHT, styleKey } from "./fonts.js";
 
@@ -74,6 +75,29 @@ export async function buildPdf(S, bytes, loadFallback) {
     return fontCache.get(key);
   };
 
+  // Watermark / page numbers: measured with the same fonts they are drawn with.
+  const decorCfg = { watermark: S.watermark, pageNumbers: S.pageNumbers };
+  let measure = null;
+  if (decorCfg.watermark || decorCfg.pageNumbers) {
+    const reg = await getFont({ font: "Helvetica" });
+    const bold = await getFont({ font: "Helvetica", bold: true });
+    const sample = `${S.watermark?.kind === "text" ? S.watermark.text : ""}Halaman dari 0123456789 /-`;
+    const needFb = [...sample].some((ch) => !reg.charset.has(ch.codePointAt(0)));
+    const fb = needFb ? [await getFallback(false), await getFallback(true)] : [null, null];
+    measure = (str, size, b) => {
+      const std = b ? bold : reg, alt = b ? fb[1] : fb[0];
+      let w = 0;
+      for (const ch of str) {
+        const cp = ch.codePointAt(0);
+        if (std.charset.has(cp)) w += std.f.widthOfTextAtSize(ch, size);
+        else if (alt?.charset.has(cp)) w += alt.f.widthOfTextAtSize(ch, size);
+        else w += std.f.widthOfTextAtSize("?", size);
+      }
+      return w;
+    };
+  }
+  const allPages = S.allPages || S.pages; // numbering follows the whole document, also when extracting
+
   for (const entry of S.pages) {
     const page = original[entry.src];
     const pdfPage = S.pdfPages[entry.src];
@@ -85,7 +109,12 @@ export async function buildPdf(S, bytes, loadFallback) {
     const toPdf = (x, y) => vp.convertToPdfPoint(x, y);
     const rot = degrees(rotation);
 
-    for (const o of S.objects.filter((o) => o.page === entry.id)) {
+    const decor = measure
+      ? decorItems(decorCfg, { W: vp.width, H: vp.height, index: allPages.findIndex((p) => p.id === entry.id), total: allPages.length }, measure)
+        .map((d) => ({ ...d, font: "Helvetica", italic: false }))
+      : [];
+    // decorations first: signatures, stamps and cover boxes go on top of a watermark
+    for (const o of [...decor, ...S.objects.filter((o) => o.page === entry.id)]) {
       // Rotated objects (angle in degrees, clockwise on screen) turn around their centre.
       const ang = o.angle || 0;
       const cx = o.x + o.w / 2, cy = o.y + o.h / 2;
@@ -116,7 +145,7 @@ export async function buildPdf(S, bytes, loadFallback) {
           imgCache.set(o.img, img);
         }
         const [x, y] = toPdf(...turn(o.x, o.y + o.h));
-        page.drawImage(img, { x, y, width: o.w, height: o.h, rotate: objRot });
+        page.drawImage(img, { x, y, width: o.w, height: o.h, rotate: objRot, opacity: o.opacity ?? 1 });
       } else if (o.type === "ink") {
         const sx = o.w / o.w0, sy = o.h / o.h0;
         const color = hexToRgb(o.color);
@@ -155,7 +184,7 @@ export async function buildPdf(S, bytes, loadFallback) {
           let dx = 0;
           for (const run of runs) {
             const [x, y] = toPdf(...turn(o.x + dx, by));
-            page.drawText(run.text, { x, y, size: o.size, font: run.font.f, color: hexToRgb(o.color), rotate: objRot });
+            page.drawText(run.text, { x, y, size: o.size, font: run.font.f, color: hexToRgb(o.color), rotate: objRot, opacity: o.opacity ?? 1 });
             dx += run.font.f.widthOfTextAtSize(run.text, o.size);
           }
         }

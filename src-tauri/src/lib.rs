@@ -171,6 +171,47 @@ fn draft_delete(app: tauri::AppHandle, id: String) -> Result<(), String> {
     drafts::remove(&app, &id)
 }
 
+/// Lock with a password (see redact::protect). Body: PDF. Headers `x-password`, `x-perms`
+/// ("print,copy" or a subset). Response: the encrypted PDF (write it with `x-packed: 1`).
+#[tauri::command]
+async fn protect_pdf(request: Request<'_>) -> Result<Response, String> {
+    let password = header(&request, "x-password")?;
+    let perms = header(&request, "x-perms").unwrap_or_default();
+    let pdf = body(&request)?.to_vec();
+    let out = tauri::async_runtime::spawn_blocking(move || {
+        redact::protect(&pdf, &password, perms.contains("print"), perms.contains("copy"))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    Ok(Response::new(out))
+}
+
+const IMAGE_EXT: [&str; 3] = ["jpg", "jpeg", "png"];
+
+/// Read a JPG/PNG the user picked (for "Gambar ke PDF").
+#[tauri::command]
+fn read_image(path: String) -> Result<Response, String> {
+    let p = PathBuf::from(&path);
+    let ok = p
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| IMAGE_EXT.contains(&e.to_ascii_lowercase().as_str()))
+        .unwrap_or(false);
+    if !ok {
+        return Err("Hanya gambar JPG atau PNG".into());
+    }
+    if fs::metadata(&p).map(|m| m.len()).unwrap_or(0) > 80 * 1024 * 1024 {
+        return Err("Gambar terlalu besar (maks. 80 MB)".into());
+    }
+    fs::read(&p).map(Response::new).map_err(|e| e.to_string())
+}
+
+/// Which of these paths already exist (to ask before overwriting split files).
+#[tauri::command]
+fn existing_paths(paths: Vec<String>) -> Vec<String> {
+    paths.into_iter().filter(|p| Path::new(p).exists()).collect()
+}
+
 /// PDF paths passed on the command line ("Open with PDFee" from the file manager).
 #[tauri::command]
 fn initial_files() -> Vec<String> {
@@ -203,7 +244,7 @@ pub fn run() {
     migrate_old_data();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![read_file, prepare_pdf, redact_pdf, compress_pdf, write_file, initial_files, draft_write, draft_read, draft_list, draft_delete])
+        .invoke_handler(tauri::generate_handler![read_file, prepare_pdf, redact_pdf, compress_pdf, write_file, initial_files, draft_write, draft_read, draft_list, draft_delete, protect_pdf, read_image, existing_paths])
         .run(tauri::generate_context!())
         .expect("error while running PDFee");
 }

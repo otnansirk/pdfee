@@ -38,7 +38,19 @@
         <button id="btn-undo" class="icon-btn" data-tip="Urungkan · Ctrl+Z" disabled><i data-icon="undo"></i></button>
         <button id="btn-redo" class="icon-btn" data-tip="Ulangi · Ctrl+Shift+Z" disabled><i data-icon="redo"></i></button>
         <button id="btn-open" class="ghost" data-tip="Buka PDF · Ctrl+O"><i data-icon="open"></i><span>Buka</span></button>
-        <button id="btn-compress" class="ghost" data-tip="Perkecil ukuran file" disabled><i data-icon="compress"></i><span>Kompres</span></button>
+        <div class="tools-wrap">
+          <button id="btn-tools" class="ghost" data-tip="Watermark, nomor halaman, pisah, password, gambar ke PDF"><i data-icon="tools"></i><span>Alat</span><i data-icon="chevron" class="chev"></i></button>
+          <div id="tools-menu" class="menu tools-menu hidden">
+            <button data-tool-act="search" data-need-doc><i data-icon="search"></i><div><b>Cari teks</b><span>Temukan kata di dokumen · Ctrl+F</span></div></button>
+            <button data-tool-act="watermark" data-need-doc><i data-icon="watermark"></i><div><b>Watermark</b><span>Teks atau logo di setiap halaman</span></div></button>
+            <button data-tool-act="numbers" data-need-doc><i data-icon="hash"></i><div><b>Nomor halaman</b><span>Di header atau footer</span></div></button>
+            <div class="menu-sep"></div>
+            <button data-tool-act="compress" data-need-doc><i data-icon="compress"></i><div><b>Kompres PDF</b><span>Perkecil ukuran file</span></div></button>
+            <button data-tool-act="split" data-need-doc><i data-icon="split"></i><div><b>Pisah PDF</b><span>Per halaman atau per rentang, jadi beberapa file</span></div></button>
+            <button data-tool-act="protect" data-need-doc><i data-icon="lock"></i><div><b>Simpan dengan password</b><span>Kunci PDF, enkripsi AES-256</span></div></button>
+            <button data-tool-act="images"><i data-icon="image"></i><div><b>Gambar ke PDF</b><span>Foto JPG/PNG jadi halaman PDF</span></div></button>
+          </div>
+        </div>
         <button id="btn-save" class="primary" data-tip="Simpan sebagai PDF baru · Ctrl+S" disabled><i data-icon="save"></i><span>Simpan PDF</span></button>
       </div>
     </header>
@@ -77,6 +89,7 @@
             <h1>Edit PDF tanpa upload</h1>
             <p>Seret satu atau beberapa file PDF ke sini, atau</p>
             <button id="btn-open-empty" class="primary big"><i data-icon="file"></i><span>Pilih file PDF</span></button>
+            <button id="btn-images-empty" class="link-btn"><i data-icon="image"></i><span>atau ubah foto / gambar menjadi PDF</span></button>
             <p class="tip-multi">Pilih beberapa file sekaligus untuk menggabungkannya.</p>
             <div id="draft-list" class="draft-list hidden">
               <div class="dl-title">Lanjutkan pekerjaan</div>
@@ -186,6 +199,17 @@
         <div class="dlg-foot"><span class="spacer"></span><button type="button" class="ghost" data-close>Batal</button></div>
       </div>
     </dialog>
+
+    <dialog id="tool-dialog"></dialog>
+
+    <div id="search-bar" class="search-bar hidden" role="search">
+      <i data-icon="search"></i>
+      <input id="search-input" type="text" placeholder="Cari di dokumen" autocomplete="off" spellcheck="false" />
+      <span id="search-count" class="search-count"></span>
+      <button id="search-prev" class="icon-btn sm" data-tip="Sebelumnya · Shift+Enter"><i data-icon="up"></i></button>
+      <button id="search-next" class="icon-btn sm" data-tip="Berikutnya · Enter"><i data-icon="down"></i></button>
+      <button id="search-close" class="icon-btn sm" data-tip="Tutup · Esc"><i data-icon="x"></i></button>
+    </div>
 
     <dialog id="compress-dialog">
       <div class="cmp-wrap">
