@@ -1,7 +1,7 @@
 // Applies the editor's changes to the PDF with pdf-lib, fully in memory.
 // The document is edited in place (not copied page by page), so bookmarks, links and
 // form fields survive. Deleted pages are dropped for good by the Rust finalize step.
-import { PDFDocument, rgb, degrees, LineCapStyle } from "pdf-lib";
+import { PDFDocument, rgb, degrees, LineCapStyle, BlendMode } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
 import { FONTS, LINE_HEIGHT, styleKey } from "./fonts.js";
 
@@ -88,6 +88,16 @@ export async function buildPdf(S, bytes, loadFallback) {
       if (o.type === "rect") {
         const [x, y] = toPdf(o.x, o.y + o.h);
         page.drawRectangle({ x, y, width: o.w, height: o.h, color: hexToRgb(o.color), rotate: rot });
+      } else if (o.type === "highlight") {
+        // Multiply blend: dark text stays readable under the marker, like a real highlighter.
+        const sx = o.w / o.w0, sy = o.h / o.h0;
+        for (const r of o.rects) {
+          const [x, y] = toPdf(o.x + r.x * sx, o.y + (r.y + r.h) * sy);
+          page.drawRectangle({
+            x, y, width: r.w * sx, height: r.h * sy, rotate: rot,
+            color: hexToRgb(o.color), blendMode: BlendMode.Multiply,
+          });
+        }
       } else if (o.type === "image") {
         let img = imgCache.get(o.img);
         if (!img) {

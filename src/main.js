@@ -8,6 +8,7 @@ import { buildPdf, rectToUserSpace, hexToBytes } from "./export.js";
 import { setupSignatureDialog } from "./signature.js";
 import { FONTS, LINE_HEIGHT, guessFont } from "./fonts.js";
 import { ICONS, hydrateIcons } from "./icons.js";
+import { setupStampMenu, HIGHLIGHT_COLORS } from "./stamps.js";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -54,7 +55,7 @@ const S = {
   undo: [],
   redo: [],
   textCache: new Map(),
-  style: { font: "Helvetica", size: 12, color: "#111111", bold: false, italic: false, inkColor: "#1a3fb0", inkWidth: 2, rectColor: "#ffffff" },
+  style: { font: "Helvetica", size: 12, color: "#111111", bold: false, italic: false, inkColor: "#1a3fb0", inkWidth: 2, rectColor: "#ffffff", hlColor: "#fff176" },
 };
 let uid = 1;
 const newId = (p) => `${p}${uid++}`;
@@ -732,6 +733,15 @@ async function rotateObjects(entry, delta) {
         return delta === 90 ? [o.h - ay, ax] : [ay, o.w - ax];
       }));
       [o.w0, o.h0] = [o.h, o.w];
+    } else if (o.type === "highlight") {
+      const sx = o.w / o.w0, sy = o.h / o.h0;
+      o.rects = o.rects.map((r) => {
+        const b = { x: r.x * sx, y: r.y * sy, w: r.w * sx, h: r.h * sy };
+        return delta === 90
+          ? { x: o.h - (b.y + b.h), y: b.x, w: b.h, h: b.w }
+          : { x: b.y, y: o.w - (b.x + b.w), w: b.h, h: b.w };
+      });
+      [o.w0, o.h0] = [o.h, o.w];
     } else if (o.type === "image") {
       o.img = await rotateImage(o.img, delta);
     }
@@ -780,6 +790,11 @@ function makeObjEl(o) {
     el.style.width = `${o.w * z}px`;
     el.style.height = `${o.h * z}px`;
     if (o.type === "rect") el.style.background = o.color;
+    if (o.type === "highlight") {
+      const sx = (o.w / o.w0) * z, sy = (o.h / o.h0) * z;
+      el.innerHTML = o.rects.map((r) =>
+        `<i style="left:${r.x * sx}px;top:${r.y * sy}px;width:${r.w * sx}px;height:${r.h * sy}px;background:${o.color}"></i>`).join("");
+    }
     if (o.type === "image") el.innerHTML = `<img src="${S.images[o.img]}" draggable="false" alt="" />`;
     if (o.type === "ink") {
       const sw = o.width * z * Math.min(o.w / o.w0, o.h / o.h0);
@@ -1099,6 +1114,9 @@ function attachOverlay(overlay, pageId) {
     } else if (S.tool === "rect") {
       e.preventDefault();
       drawRect(overlay, pageId, px, py, e);
+    } else if (S.tool === "highlight") {
+      e.preventDefault();
+      drawHighlight(overlay, pageId, px, py, e);
     } else if (S.tool === "draw") {
       e.preventDefault();
       drawInk(overlay, pageId, px, py, e);
@@ -1305,6 +1323,72 @@ function drawInk(overlay, pageId, x0, y0, e) {
   });
 }
 
+/**
+ * Stabilo: drag over text and the marks snap to the text lines under the drag box
+ * (clipped to whole characters). A plain click marks the run under the cursor.
+ * Where there is no text, the dragged box itself is marked.
+ */
+function drawHighlight(overlay, pageId, x0, y0, e) {
+  const draft = document.createElement("div");
+  draft.className = "draft hl-draft";
+  overlay.appendChild(draft);
+  let box = { x: x0, y: y0, w: 0, h: 0 };
+  dragLoop((ev) => {
+    const [x, y] = pagePoint(overlay, ev);
+    box = { x: Math.min(x0, x), y: Math.min(y0, y), w: Math.abs(x - x0), h: Math.abs(y - y0) };
+    Object.assign(draft.style, {
+      left: `${box.x * S.zoom}px`, top: `${box.y * S.zoom}px`,
+      width: `${box.w * S.zoom}px`, height: `${box.h * S.zoom}px`, background: S.style.hlColor,
+    });
+  }, async () => {
+    draft.remove();
+    const entry = entryOf(pageId);
+    const items = await getTextItems(entry);
+    const click = box.w < 3 && box.h < 3;
+    const rects = [];
+    for (const it of items) {
+      const top = it.baseline - it.size * 0.85, h = it.size * 1.1;
+      const ix0 = it.x, ix1 = it.x + it.w;
+      if (click) {
+        if (x0 >= ix0 && x0 <= ix1 && y0 >= top && y0 <= top + h) rects.push({ x: ix0, y: top, w: it.w, h });
+        continue;
+      }
+      if (ix1 < box.x || ix0 > box.x + box.w || top + h < box.y || top > box.y + box.h) continue;
+      // clip to the drag box, snapped to whole characters
+      const cw = it.w / Math.max(1, [...it.str].length);
+      const a = Math.max(ix0, ix0 + Math.floor((box.x - ix0) / cw) * cw);
+      const b = Math.min(ix1, ix0 + Math.ceil((box.x + box.w - ix0) / cw) * cw);
+      if (b - a > 0.5) rects.push({ x: a, y: top, w: b - a, h });
+    }
+    // merge pieces on the same line that touch
+    rects.sort((p, q) => p.y - q.y || p.x - q.x);
+    const merged = [];
+    for (const r of rects) {
+      const m = merged[merged.length - 1];
+      if (m && Math.abs(m.y - r.y) < r.h * 0.3 && r.x - (m.x + m.w) < r.h * 0.6) {
+        const right = Math.max(m.x + m.w, r.x + r.w);
+        m.y = Math.min(m.y, r.y);
+        m.h = Math.max(m.h, r.h);
+        m.w = right - m.x;
+      } else merged.push({ ...r });
+    }
+    if (!merged.length) {
+      if (click || box.w < 4 || box.h < 4) return;
+      merged.push({ ...box });
+    }
+    const minX = Math.min(...merged.map((r) => r.x)), minY = Math.min(...merged.map((r) => r.y));
+    const maxX = Math.max(...merged.map((r) => r.x + r.w)), maxY = Math.max(...merged.map((r) => r.y + r.h));
+    const w = maxX - minX, h = maxY - minY;
+    pushUndo();
+    S.objects.push({
+      id: newId("o"), page: pageId, type: "highlight", color: S.style.hlColor,
+      x: minX, y: minY, w, h, w0: w, h0: h,
+      rects: merged.map((r) => ({ x: r.x - minX, y: r.y - minY, w: r.w, h: r.h })),
+    });
+    renderObjects(pageId);
+  });
+}
+
 function inkBox(absStrokes, minX, minY, maxX, maxY) {
   const w = Math.max(1, maxX - minX), h = Math.max(1, maxY - minY);
   return {
@@ -1316,17 +1400,19 @@ function inkBox(absStrokes, minX, minY, maxX, maxY) {
 const placeWidth = (entry) => Math.min(170, viewportOf(entry).width * 0.35);
 
 function placePending(pageId, px, py, keepGoing = false) {
-  const { img, w, h } = S.pending;
+  const p = S.pending;
   pushUndo();
-  const width = placeWidth(entryOf(pageId));
-  const height = (width * h) / w;
-  const o = { id: newId("o"), page: pageId, type: "image", img, x: px - width / 2, y: py - height / 2, w: width, h: height };
+  const width = p.width ?? placeWidth(entryOf(pageId));
+  const height = (width * p.h) / p.w;
+  const o = p.make
+    ? { id: newId("o"), page: pageId, ...p.make(px - width / 2, py - height / 2) }
+    : { id: newId("o"), page: pageId, type: "image", img: p.img, x: px - width / 2, y: py - height / 2, w: width, h: height };
   S.objects.push(o);
   renderObjects(pageId);
-  if (keepGoing) return toast("Ditempatkan. Klik lagi untuk menempel di tempat lain.");
+  if (keepGoing) return;
   setTool("select");
   select(o.id);
-  toast("Tanda tangan ditempatkan. Seret untuk memindah, tarik sudut untuk ubah ukuran.", false, 3500);
+  toast(`${p.label[0].toUpperCase()}${p.label.slice(1)} ditempatkan. Seret untuk memindah, tarik sudut untuk ubah ukuran.`, false, 3500);
 }
 
 const PLACE_HELP = `
@@ -1338,11 +1424,11 @@ const PLACE_HELP = `
 const PLACE_OFFPAGE = `<span class="pl-item">Arahkan ke halaman PDF</span>`;
 
 /** After "Tempatkan": a preview of the signature follows the cursor until the user clicks a page. */
-function startPlacement(dataUrl, w, h) {
+function startPlacement(dataUrl, w, h, opts = {}) {
   const img = newId("img");
   S.images[img] = dataUrl;
   setTool("place");
-  S.pending = { img, w, h };
+  S.pending = { img, w, h, label: "tanda tangan", ...opts };
   const ghost = $("#place-ghost");
   ghost.querySelector("img").src = dataUrl;
   ghost.classList.add("hidden");
@@ -1359,7 +1445,7 @@ function movePlacementGhost(e) {
   ghost.classList.remove("hidden");
   ghost.classList.toggle("off-page", !entry);
   const img = ghost.querySelector("img");
-  const width = (entry ? placeWidth(entry) : 150) * S.zoom;
+  const width = (S.pending.width ?? (entry ? placeWidth(entry) : 150)) * S.zoom;
   const height = (width * S.pending.h) / S.pending.w;
   img.style.width = `${width}px`;
   img.style.height = `${height}px`;
@@ -1421,7 +1507,8 @@ const HINTS = {
   edittext: "Klik teks bertanda biru. Teks lama dihapus dari file, lalu bisa kamu ketik ulang.",
   draw: "Coret bebas. Coretan yang berurutan digabung jadi satu objek.",
   rect: "Seret untuk menutup area. Saat disimpan, teks & gambar di bawahnya dihapus permanen dari file.",
-  place: "Klik di halaman untuk menempatkan tanda tangan. Esc untuk batal.",
+  place: "Klik di halaman untuk menempatkan. Shift+klik untuk menempel berkali-kali. Esc untuk batal.",
+  highlight: "Seret di atas teks untuk menandai (otomatis mengikuti baris). Klik satu kata untuk menandainya.",
 };
 
 function setTool(tool) {
@@ -1454,17 +1541,17 @@ function swatchesHtml(current, name) {
 function buildCtxbar() {
   const bar = $("#ctxbar");
   const o = S.selected && objById(S.selected);
-  const kind = o ? o.type : { text: "text", draw: "ink", rect: "rect", place: "place" }[S.tool];
+  const kind = o ? o.type : { text: "text", draw: "ink", rect: "rect", place: "place", highlight: "highlight" }[S.tool];
   if (!S.pdf || !kind) return hideCtxbar();
   if (kind === "place") {
     if (!S.pending) return hideCtxbar();
-    bar.innerHTML = `<div class="place-msg"><img src="${S.images[S.pending.img]}" alt=""/>Klik di halaman untuk menempatkan tanda tangan</div>
+    bar.innerHTML = `<div class="place-msg"><img src="${S.images[S.pending.img]}" alt=""/>Klik di halaman untuk menempatkan ${S.pending.label}</div>
       <button data-act="cancel-place" class="ghost">Batal</button>`;
     bar.classList.remove("hidden");
     bar.dataset.mode = "tool";
     return positionCtxbar();
   }
-  const src = o || { ...S.style, color: kind === "ink" ? S.style.inkColor : kind === "rect" ? S.style.rectColor : S.style.color, width: S.style.inkWidth };
+  const src = o || { ...S.style, color: { ink: S.style.inkColor, rect: S.style.rectColor, highlight: S.style.hlColor }[kind] ?? S.style.color, width: S.style.inkWidth };
   let html = "";
   if (kind === "text") {
     html += `<select data-k="font">${Object.keys(FONTS).map((f) =>
@@ -1479,6 +1566,9 @@ function buildCtxbar() {
   } else if (kind === "ink") {
     html += `${swatchesHtml(src.color, "color")}<span class="ctx-sep"></span>
       <span class="label">Tebal</span><input type="range" data-k="width" min="0.5" max="12" step="0.5" value="${src.width}"/>`;
+  } else if (kind === "highlight") {
+    html += `<span class="label">Stabilo</span><div class="swatches" data-swatch="color">${HIGHLIGHT_COLORS.map((c) =>
+      `<button data-color="${c}" class="${c === (src.color || "").toLowerCase() ? "active" : ""}" style="--c:${c}"></button>`).join("")}</div>`;
   } else if (kind === "rect") {
     html += `<span class="label">Warna</span>${swatchesHtml(src.color, "color")}`;
   } else if (kind === "image") {
@@ -1521,8 +1611,8 @@ function positionCtxbar() {
 
 function setStyleOrObj(key, value) {
   const o = S.selected && objById(S.selected);
-  const styleKey = (kind) => (key === "color" ? { ink: "inkColor", rect: "rectColor", text: "color" }[kind] : key === "width" ? "inkWidth" : key);
-  const kind = o ? o.type : { text: "text", draw: "ink", rect: "rect" }[S.tool];
+  const styleKey = (kind) => (key === "color" ? { ink: "inkColor", rect: "rectColor", text: "color", highlight: "hlColor" }[kind] : key === "width" ? "inkWidth" : key);
+  const kind = o ? o.type : { text: "text", draw: "ink", rect: "rect", highlight: "highlight" }[S.tool];
   if (kind && kind !== "image") S.style[styleKey(kind)] = value;
   if (o) applyProp((x) => (x[key] = value));
   else buildCtxbar();
@@ -1689,6 +1779,27 @@ bindTooltips();
 bindCtxbar();
 
 const signature = setupSignatureDialog(startPlacement);
+const stampMenu = setupStampMenu($("#stamp-menu"), (def) => {
+  commitEditing();
+  if (def.kind === "image") {
+    return startPlacement(def.url, def.width, def.height, { width: def.width, label: def.label });
+  }
+  // text marks (✓ ✗ ● dates) become ordinary text objects: crisp and editable
+  startPlacement(def.url, def.width, def.height, {
+    width: def.width,
+    label: def.label,
+    make: (x, y) => ({
+      type: "text", x, y, str: def.str, size: def.size, font: "Helvetica",
+      bold: def.bold, italic: false, color: def.color, w: def.width, h: def.height,
+    }),
+  });
+});
+$("#btn-stamp").addEventListener("click", (e) => {
+  e.stopPropagation();
+  if (!S.pdf) return;
+  stampMenu.toggle();
+});
+document.addEventListener("pointerdown", (e) => { if (!e.target.closest(".stamp-wrap")) stampMenu.close(); });
 window.addEventListener("pointermove", movePlacementGhost);
 document.addEventListener("mouseleave", () => $("#place-ghost").classList.add("hidden"));
 
@@ -1826,9 +1937,10 @@ window.addEventListener("keydown", (e) => {
   }
   if (mod) return;
   // 1–6 follow the order of the toolbar
-  const tools = { 1: "select", 2: "text", 3: "edittext", 4: "draw", 5: "rect" };
+  const tools = { 1: "select", 2: "text", 3: "edittext", 4: "draw", 5: "highlight", 6: "rect" };
   if (tools[e.key]) { e.preventDefault(); return setTool(tools[e.key]); }
-  if (e.key === "6") { e.preventDefault(); return signature.open(); }
+  if (e.key === "7") { e.preventDefault(); return stampMenu.toggle(); }
+  if (e.key === "8") { e.preventDefault(); return signature.open(); }
 });
 
 // Drag & drop a PDF from the file manager (Tauri gives real local paths).
