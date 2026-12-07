@@ -116,6 +116,14 @@ body.no-doc #sidebar { display: none; }
 /* ---------- Empty state ---------- */
 #empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px; background: var(--bg); }
 body:not(.no-doc) #empty { display: none; }
+body.booting #empty { visibility: hidden; }
+/* only if opening takes a moment (big file, password prompt): a quiet spinner, never the start screen */
+body.booting.no-doc #viewer::before {
+  content: ""; position: absolute; left: 50%; top: 45%; width: 26px; height: 26px; margin: -13px 0 0 -13px;
+  border-radius: 50%; border: 3px solid var(--line-strong); border-top-color: var(--accent);
+  animation: spin .7s linear infinite, fade-in .2s .35s both;
+}
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
 .drop-card {
   text-align: center; padding: 44px 56px 34px; border-radius: 20px; background: var(--panel);
   border: 1.5px dashed var(--line-strong); max-width: 560px; width: 100%; box-shadow: var(--shadow);

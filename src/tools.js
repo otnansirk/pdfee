@@ -186,8 +186,8 @@ export function watermarkDialog(current, env) {
     requestAnimationFrame(show);
     return {
       submit() {
-        if (cfg.kind === "text" && !cfg.text.trim()) return error("Isi teks watermark dulu."), null;
-        if (cfg.kind === "image" && !cfg.img) return error("Pilih gambar atau logo dulu."), null;
+        if (cfg.kind === "text" && !cfg.text.trim()) { error("Isi teks watermark dulu."); return null; }
+        if (cfg.kind === "image" && !cfg.img) { error("Pilih gambar atau logo dulu."); return null; }
         return { ...cfg, text: cfg.text.trim() };
       },
     };
@@ -250,8 +250,8 @@ export function pageNumberDialog(current, total) {
     requestAnimationFrame(show);
     return {
       submit() {
-        if (!(cfg.from >= 1 && cfg.from <= total)) return error(`"Mulai di halaman" harus antara 1 dan ${total}.`), null;
-        if (!(cfg.start >= 0)) return error("Nomor pertama tidak valid."), null;
+        if (!(cfg.from >= 1 && cfg.from <= total)) { error(`"Mulai di halaman" harus antara 1 dan ${total}.`); return null; }
+        if (!(cfg.start >= 0)) { error("Nomor pertama tidak valid."); return null; }
         return { ...cfg, from: Math.round(cfg.from), start: Math.round(cfg.start) };
       },
     };
@@ -310,8 +310,8 @@ export function splitDialog(total) {
         error("");
         const shown = r.slice(0, 8).map(([a, b]) => `<span>${a === b ? `hal. ${a}` : `hal. ${a}–${b}`}</span>`).join("");
         box.innerHTML = `<b>${r.length} file</b>${shown}${r.length > 8 ? `<span>+${r.length - 8} lagi</span>` : ""}`;
-      } catch (e) {
-        box.innerHTML = "";
+      } catch {
+        box.innerHTML = ""; // the error is shown when the user submits
       }
     };
     bindSeg(form, "mode", (v) => { st.mode = v; show(); });
@@ -374,8 +374,8 @@ export function protectDialog() {
     });
     return {
       submit() {
-        if (pw.value.length < 4) return error("Password minimal 4 karakter."), null;
-        if (pw.value !== pw2.value) return error("Password tidak sama."), null;
+        if (pw.value.length < 4) { error("Password minimal 4 karakter."); return null; }
+        if (pw.value !== pw2.value) { error("Password tidak sama."); return null; }
         return { password: pw.value, print: form.elements.print.checked, copy: form.elements.copy.checked };
       },
     };

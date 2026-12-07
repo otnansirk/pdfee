@@ -2925,4 +2925,9 @@ refreshUi();
 renderDraftList();
 
 // "Open with PDFee" from the file manager passes the PDF path as an argument.
-invoke("initial_files").then((files) => files.length && openPaths(files)).catch(() => {});
+// Until we know whether a file was passed, the start screen stays hidden, so opening a PDF
+// from the file manager goes straight to the document instead of flashing the start screen.
+invoke("initial_files")
+  .then(async (files) => { if (files.length) await openPaths(files); })
+  .catch(() => {})
+  .finally(() => document.body.classList.remove("booting"));
