@@ -1969,8 +1969,12 @@ async function openCompress() {
   (async () => {
     try {
       built = await buildOutput();
-      for (const level of [1, 0, 2]) {
+      const queue = [1, 0, 2];
+      while (queue.length) {
         if (closed) return;
+        // whatever the user picked goes next, so "Simpan" is ready as soon as possible
+        const level = queue.includes(chosen) ? chosen : queue[0];
+        queue.splice(queue.indexOf(level), 1);
         try {
           results.set(level, await compressBytes(built.bytes, level));
         } catch (e) {
