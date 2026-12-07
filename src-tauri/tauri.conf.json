@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "DocsEditor",
+  "productName": "PDFee",
   "version": "1.0.0",
-  "identifier": "id.local.docseditor",
+  "identifier": "id.local.pdfee",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -13,7 +13,7 @@
     "withGlobalTauri": false,
     "windows": [
       {
-        "title": "DocsEditor — PDF Editor Lokal",
+        "title": "PDFee — PDF Easy Editor",
         "width": 1280,
         "height": 820,
         "minWidth": 900,
@@ -44,10 +44,10 @@
       "deb": {
         "depends": [],
         "section": "office",
-        "desktopTemplate": "docseditor.desktop"
+        "desktopTemplate": "pdfee.desktop"
       }
     },
-    "publisher": "DocsEditor",
+    "publisher": "PDFee",
     "longDescription": "Editor PDF yang berjalan sepenuhnya di komputer Anda: tambah dan edit teks, tanda tangan, coret, tutup area (redaksi permanen), dan atur halaman. Tidak ada file yang di-upload.",
     "fileAssociations": [
       {

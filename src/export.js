@@ -42,7 +42,7 @@ export function rectToUserSpace(S, entry, o) {
 export async function buildPdf(S, bytes, loadFallback) {
   const doc = await PDFDocument.load(bytes, { updateMetadata: false });
   doc.registerFontkit(fontkit);
-  doc.setProducer("DocsEditor");
+  doc.setProducer("PDFee");
   doc.setModificationDate(new Date());
 
   // Re-order / delete pages in place.

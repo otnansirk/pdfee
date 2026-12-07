@@ -1,11 +1,11 @@
 [package]
-name = "docseditor"
+name = "pdfee"
 version = "1.0.0"
 description = "Local, offline PDF editor"
 edition = "2021"
 
 [lib]
-name = "docseditor_lib"
+name = "pdfee_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

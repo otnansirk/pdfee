@@ -2,7 +2,8 @@
 // or uploading a photo (white background removed). Everything stays on this computer.
 import { ICONS } from "./icons.js";
 
-const STORE_KEY = "docseditor.signatures";
+const STORE_KEY = "pdfee.signatures";
+const OLD_KEY = "docseditor.signatures"; // before the rename to PDFee
 const MAX_SAVED = 12;
 const $ = (s) => document.querySelector(s);
 
@@ -47,7 +48,12 @@ function removeWhite(canvas, threshold) {
 }
 
 function loadSaved() {
-  try { return JSON.parse(localStorage.getItem(STORE_KEY)) || []; } catch { return []; }
+  try {
+    const old = localStorage.getItem(OLD_KEY);
+    if (old && !localStorage.getItem(STORE_KEY)) localStorage.setItem(STORE_KEY, old);
+    if (old) localStorage.removeItem(OLD_KEY);
+    return JSON.parse(localStorage.getItem(STORE_KEY)) || [];
+  } catch { return []; }
 }
 function storeSaved(list) {
   localStorage.setItem(STORE_KEY, JSON.stringify(list.slice(0, MAX_SAVED)));

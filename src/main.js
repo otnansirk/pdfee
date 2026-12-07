@@ -135,7 +135,7 @@ function setDirty(v) {
   const fn = $("#file-name");
   fn.textContent = S.name || "Belum ada dokumen";
   fn.classList.toggle("dirty", v && !!S.pdf);
-  document.title = `${v ? "● " : ""}${S.name || "DocsEditor"} — DocsEditor`;
+  document.title = `${v ? "● " : ""}${S.name ? `${S.name} — ` : ""}PDFee`;
   $("#btn-save").disabled = !S.pdf;
   $("#btn-compress").disabled = !S.pdf;
   $("#btn-undo").disabled = !S.undo.length;
@@ -147,7 +147,7 @@ function setDirty(v) {
 // ---------------------------------------------------------------------------
 async function confirmDiscard() {
   if (!S.dirty) return true;
-  return ask("Perubahan belum disimpan. Buang perubahan?", { title: "DocsEditor", kind: "warning" });
+  return ask("Perubahan belum disimpan. Buang perubahan?", { title: "PDFee", kind: "warning" });
 }
 
 /**
@@ -1849,7 +1849,7 @@ async function reportSaved(path, { replacedChars, report, coverStart }, extra = 
     ? ` · ${removedUnderBoxes} huruf & ${report.images_redacted} gambar di bawah Tutup Area dihapus permanen`
     : "") + extra;
   if (notes.length) {
-    await ask(`File tersimpan${info}.\n\nPerhatian: ${notes.join("; ")}.`, { title: "DocsEditor", kind: "warning" });
+    await ask(`File tersimpan${info}.\n\nPerhatian: ${notes.join("; ")}.`, { title: "PDFee", kind: "warning" });
   } else {
     toast(`Tersimpan: ${path.split("/").pop()}${info}`, false, 4500);
   }
@@ -1859,7 +1859,7 @@ async function pickSavePath(defaultPath) {
   const target = await saveDialog({ defaultPath, filters: [{ name: "PDF", extensions: ["pdf"] }] });
   if (!target) return null;
   const path = /\.pdf$/i.test(target) ? target : `${target}.pdf`;
-  if (S.path && path === S.path && !(await ask("Timpa file asli? File asli akan diganti.", { title: "DocsEditor", kind: "warning" }))) return null;
+  if (S.path && path === S.path && !(await ask("Timpa file asli? File asli akan diganti.", { title: "PDFee", kind: "warning" }))) return null;
   return path;
 }
 
@@ -2262,7 +2262,7 @@ getCurrentWebview().onDragDropEvent(async (ev) => {
 
 getCurrentWindow().onCloseRequested(async (ev) => {
   if (!S.dirty) return;
-  const ok = await ask("Perubahan belum disimpan. Tutup tanpa menyimpan?", { title: "DocsEditor", kind: "warning" });
+  const ok = await ask("Perubahan belum disimpan. Tutup tanpa menyimpan?", { title: "PDFee", kind: "warning" });
   if (!ok) ev.preventDefault();
 });
 
@@ -2272,5 +2272,5 @@ window.addEventListener("drop", (e) => e.preventDefault());
 
 refreshUi();
 
-// "Open with DocsEditor" from the file manager passes the PDF path as an argument.
+// "Open with PDFee" from the file manager passes the PDF path as an argument.
 invoke("initial_files").then((files) => files.length && openPaths(files)).catch(() => {});

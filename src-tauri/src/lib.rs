@@ -140,7 +140,7 @@ fn write_file(request: Request<'_>) -> Result<(), String> {
     })
 }
 
-/// PDF paths passed on the command line ("Open with DocsEditor" from the file manager).
+/// PDF paths passed on the command line ("Open with PDFee" from the file manager).
 #[tauri::command]
 fn initial_files() -> Vec<String> {
     std::env::args()
@@ -153,11 +153,26 @@ fn initial_files() -> Vec<String> {
         .collect()
 }
 
+/// The app used to be called DocsEditor: move its data folder (saved signatures live in the
+/// webview's local storage there) to the new name, once.
+fn migrate_old_data() {
+    let base = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")));
+    if let Some(base) = base {
+        let (old, new) = (base.join("id.local.docseditor"), base.join("id.local.pdfee"));
+        if old.is_dir() && !new.exists() {
+            let _ = fs::rename(old, new);
+        }
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    migrate_old_data();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![read_file, prepare_pdf, redact_pdf, compress_pdf, write_file, initial_files])
         .run(tauri::generate_context!())
-        .expect("error while running DocsEditor");
+        .expect("error while running PDFee");
 }

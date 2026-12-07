@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
-Name=DocsEditor
-GenericName=PDF Editor
+Name=PDFee
+GenericName=PDF Easy Editor
 GenericName[id]=Editor PDF
 Comment=Edit PDF locally, nothing is uploaded
 Comment[id]=Edit PDF secara lokal, tanpa upload ke server
@@ -10,6 +10,6 @@ Icon={{icon}}
 Terminal=false
 Categories=Office;Viewer;
 MimeType=application/pdf;
-Keywords=pdf;edit;sign;signature;redact;tanda tangan;editor;
-StartupWMClass=docseditor
+Keywords=pdf;pdfee;edit;sign;signature;redact;tanda tangan;editor;
+StartupWMClass=pdfee
 StartupNotify=true
