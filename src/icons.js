@@ -1,0 +1,45 @@
+// Inline SVG icons (24x24, stroke based, in the style of Lucide — ISC licensed shapes, redrawn).
+const svg = (body) =>
+  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+
+export const ICONS = {
+  logo: `<svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#e5322d"/><path d="M10 7h8l5 5v12a1.5 1.5 0 0 1-1.5 1.5h-11.5A1.5 1.5 0 0 1 8.5 24V8.5A1.5 1.5 0 0 1 10 7z" fill="#fff"/><path d="M11.5 21.5c1.6-2.6 2.7-3.6 3.4-2.9s-1.6 3.1-.3 3.3 2.3-3.1 3.5-2.4-.6 2.1.4 2.1 1.6-1 2.1-1.4" fill="none" stroke="#e5322d" stroke-width="1.3" stroke-linecap="round"/></svg>`,
+  open: svg('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v1"/><path d="M3 7v11a2 2 0 0 0 2 2h13.5a2 2 0 0 0 1.9-1.4L22 12H7.5a2 2 0 0 0-1.9 1.4L3 20"/>'),
+  save: svg('<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/>'),
+  select: svg('<path d="M4 3l7.5 18 2.4-7.6L21.5 11z"/>'),
+  text: svg('<path d="M5 6V4h14v2"/><path d="M12 4v16"/><path d="M9 20h6"/>'),
+  edit: svg('<path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/><path d="m13.5 6.5 4 4"/><path d="M15 20h6"/>'),
+  cover: svg('<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M7 9h10M7 12h10M7 15h6" opacity=".45"/>'),
+  draw: svg('<path d="M3 17c3-6 5-8 7-6s-2 7 1 7 4-6 6-5-1 3 1 3 2-1 3-2"/>'),
+  sign: svg('<path d="M20 19H4"/><path d="M5 15c2-4 3.5-6 5-5s-1.5 5 .5 5 3-4.5 4.5-4 0 2.5 1.5 2.5 1.5-1 2.5-2"/><path d="m16 3 3 3-6 6h-3V9z"/>'),
+  undo: svg('<path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>'),
+  redo: svg('<path d="m15 14 5-5-5-5"/><path d="M20 9H9a5 5 0 0 0 0 10h3"/>'),
+  minus: svg('<path d="M5 12h14"/>'),
+  plus: svg('<path d="M12 5v14M5 12h14"/>'),
+  fit: svg('<path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4"/>'),
+  rotl: svg('<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>'),
+  rotr: svg('<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>'),
+  up: svg('<path d="m18 15-6-6-6 6"/>'),
+  down: svg('<path d="m6 9 6 6 6-6"/>'),
+  trash: svg('<path d="M4 7h16"/><path d="M10 11v6M14 11v6"/><path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12"/><path d="M9 7V4h6v3"/>'),
+  copy: svg('<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/>'),
+  front: svg('<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M4 16V6a2 2 0 0 1 2-2h10"/>'),
+  lock: svg('<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>'),
+  upload: svg('<path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 20h16"/>'),
+  file: svg('<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>'),
+  eye: svg('<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>'),
+  page: svg('<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M12 11v6M9 14h6"/>'),
+  merge: svg('<rect x="3" y="3" width="10" height="13" rx="1.5"/><path d="M8 20h10.5a1.5 1.5 0 0 0 1.5-1.5V8"/><path d="m14 12 3 3 3-3" transform="translate(0 -3)"/>'),
+  extract: svg('<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h4"/><path d="M14 3v5h5v4"/><path d="M15 18h6M18 15l3 3-3 3"/>'),
+  x: svg('<path d="M18 6 6 18M6 6l12 12"/>'),
+  bold: svg('<path d="M7 5h6a3.5 3.5 0 0 1 0 7H7z"/><path d="M7 12h7a3.5 3.5 0 0 1 0 7H7z"/>'),
+  italic: svg('<path d="M14 5h5M5 19h5M15 5 9 19"/>'),
+};
+
+/** Replace every <i data-icon="name"></i> in the document with its SVG. */
+export function hydrateIcons(root = document) {
+  root.querySelectorAll("[data-icon]").forEach((el) => {
+    el.innerHTML = ICONS[el.dataset.icon] || "";
+    el.classList.add("ico");
+  });
+}

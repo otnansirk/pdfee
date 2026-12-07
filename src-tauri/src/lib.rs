@@ -1,0 +1,142 @@
+pub mod redact;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use tauri::ipc::{InvokeBody, Request, Response};
+
+fn is_pdf(p: &Path) -> bool {
+    p.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("pdf"))
+        .unwrap_or(false)
+}
+
+/// Decode a percent-encoded (encodeURIComponent) header value.
+fn percent_decode(s: &str) -> Result<String, String> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            let hex = std::str::from_utf8(&b[i + 1..i + 3]).map_err(|e| e.to_string())?;
+            out.push(u8::from_str_radix(hex, 16).map_err(|e| e.to_string())?);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).map_err(|e| e.to_string())
+}
+
+fn header(request: &Request<'_>, name: &str) -> Result<String, String> {
+    let raw = request
+        .headers()
+        .get(name)
+        .ok_or(format!("header {name} tidak ada"))?
+        .to_str()
+        .map_err(|e| e.to_string())?;
+    percent_decode(raw)
+}
+
+fn body<'a>(request: &'a Request<'_>) -> Result<&'a [u8], String> {
+    match request.body() {
+        InvokeBody::Raw(data) => Ok(data),
+        _ => Err("data PDF tidak valid".into()),
+    }
+}
+
+/// Read a local PDF the user picked or dropped. Local paths only; this app has no network access.
+#[tauri::command]
+fn read_file(path: String) -> Result<Response, String> {
+    let p = PathBuf::from(&path);
+    if !is_pdf(&p) {
+        return Err("Hanya file .pdf yang bisa dibuka".into());
+    }
+    if !p.is_file() {
+        return Err(format!("File tidak ditemukan: {path}"));
+    }
+    fs::read(&p).map(Response::new).map_err(|e| e.to_string())
+}
+
+/// Make a PDF editable: decrypt it if it is password protected.
+/// Body: PDF bytes. Header `x-password` (optional).
+/// Response: [1 byte: 0 = unchanged, 1 = decrypted][PDF bytes].
+/// Errors: "NEED_PASSWORD", "WRONG_PASSWORD".
+#[tauri::command]
+fn prepare_pdf(request: Request<'_>) -> Result<Response, String> {
+    let pdf = body(&request)?;
+    let password = header(&request, "x-password").unwrap_or_default();
+    let mut out = Vec::with_capacity(pdf.len() + 1);
+    match redact::decrypt(pdf, &password)? {
+        None => {
+            out.push(0);
+            out.extend_from_slice(pdf);
+        }
+        Some(bytes) => {
+            out.push(1);
+            out.extend_from_slice(&bytes);
+        }
+    }
+    Ok(Response::new(out))
+}
+
+/// Permanently remove text/image content under rectangles (see redact.rs).
+/// Body: PDF bytes. Header `x-targets`: JSON list of targets.
+/// Response: [u32 LE length][JSON report][new PDF bytes].
+#[tauri::command]
+fn redact_pdf(request: Request<'_>) -> Result<Response, String> {
+    let targets: Vec<redact::Target> =
+        serde_json::from_str(&header(&request, "x-targets")?).map_err(|e| e.to_string())?;
+    let (bytes, report) = redact::redact(body(&request)?, &targets)?;
+    let json = serde_json::to_vec(&report).map_err(|e| e.to_string())?;
+    let mut out = Vec::with_capacity(4 + json.len() + bytes.len());
+    out.extend_from_slice(&(json.len() as u32).to_le_bytes());
+    out.extend_from_slice(&json);
+    out.extend_from_slice(&bytes);
+    Ok(Response::new(out))
+}
+
+/// Clean up and write the edited PDF to the path in the `x-path` header.
+/// Deleted pages and anything only they used are dropped first, so they can't be recovered.
+/// Writes a temp file, then renames, so a crash never leaves a half-written PDF.
+#[tauri::command]
+fn write_file(request: Request<'_>) -> Result<(), String> {
+    let target = PathBuf::from(header(&request, "x-path")?);
+    if !is_pdf(&target) {
+        return Err("Hanya bisa menyimpan file .pdf".into());
+    }
+    let data = body(&request)?;
+    if !data.starts_with(b"%PDF-") {
+        return Err("data bukan PDF".into());
+    }
+    let clean = redact::finalize(data)?;
+    let tmp = target.with_extension("pdf.part");
+    fs::write(&tmp, clean).map_err(|e| e.to_string())?;
+    fs::rename(&tmp, &target).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        e.to_string()
+    })
+}
+
+/// PDF paths passed on the command line ("Open with DocsEditor" from the file manager).
+#[tauri::command]
+fn initial_files() -> Vec<String> {
+    std::env::args()
+        .skip(1)
+        .map(|a| a.strip_prefix("file://").map(|p| percent_decode(p).unwrap_or(p.to_string())).unwrap_or(a))
+        .filter(|a| {
+            let p = Path::new(a);
+            is_pdf(p) && p.is_file()
+        })
+        .collect()
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .invoke_handler(tauri::generate_handler![read_file, prepare_pdf, redact_pdf, write_file, initial_files])
+        .run(tauri::generate_context!())
+        .expect("error while running DocsEditor");
+}

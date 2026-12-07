@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=DocsEditor
+GenericName=PDF Editor
+GenericName[id]=Editor PDF
+Comment=Edit PDF locally, nothing is uploaded
+Comment[id]=Edit PDF secara lokal, tanpa upload ke server
+Exec={{exec}} %F
+Icon={{icon}}
+Terminal=false
+Categories=Office;Viewer;
+MimeType=application/pdf;
+Keywords=pdf;edit;sign;signature;redact;tanda tangan;editor;
+StartupWMClass=docseditor
+StartupNotify=true

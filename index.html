@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>DocsEditor</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body class="no-doc">
+    <header class="appbar">
+      <div class="brand">
+        <i data-icon="logo" class="logo"></i>
+        <div class="brand-text">
+          <strong>DocsEditor</strong>
+          <span id="file-name" class="file-name">Belum ada dokumen</span>
+        </div>
+      </div>
+
+      <nav class="toolpill" id="tools" aria-label="Alat">
+        <button data-tool="select" class="active" data-tip="Pilih & geser · tombol 1"><i data-icon="select"></i><span>Pilih</span><kbd class="key">1</kbd></button>
+        <button data-tool="text" data-tip="Tambah teks · tombol 2"><i data-icon="text"></i><span>Teks</span><kbd class="key">2</kbd></button>
+        <button data-tool="edittext" data-tip="Edit / hapus teks yang ada · tombol 3"><i data-icon="edit"></i><span>Edit Teks</span><kbd class="key">3</kbd></button>
+        <button data-tool="draw" data-tip="Coret bebas · tombol 4"><i data-icon="draw"></i><span>Coret</span><kbd class="key">4</kbd></button>
+        <button data-tool="rect" data-tip="Tutup area · tombol 5"><i data-icon="cover"></i><span>Tutup Area</span><kbd class="key">5</kbd></button>
+        <span class="pill-sep"></span>
+        <button id="btn-sign" data-tip="Tanda tangan · tombol 6"><i data-icon="sign"></i><span>Tanda Tangan</span><kbd class="key">6</kbd></button>
+      </nav>
+
+      <div class="actions">
+        <button id="btn-undo" class="icon-btn" data-tip="Urungkan · Ctrl+Z" disabled><i data-icon="undo"></i></button>
+        <button id="btn-redo" class="icon-btn" data-tip="Ulangi · Ctrl+Shift+Z" disabled><i data-icon="redo"></i></button>
+        <button id="btn-open" class="ghost" data-tip="Buka PDF · Ctrl+O"><i data-icon="open"></i><span>Buka</span></button>
+        <button id="btn-save" class="primary" data-tip="Simpan sebagai PDF baru · Ctrl+S" disabled><i data-icon="save"></i><span>Simpan PDF</span></button>
+      </div>
+    </header>
+
+    <main>
+      <aside id="sidebar">
+        <div class="side-head">
+          <span>Halaman</span>
+          <span id="page-count" class="badge">0</span>
+        </div>
+        <div id="thumbs"></div>
+        <div class="side-foot">
+          <div id="sel-bar" class="sel-bar hidden">
+            <span id="sel-count"></span>
+            <div class="sel-actions">
+              <button data-bulk="rotr" class="icon-btn sm" data-tip="Putar halaman terpilih"><i data-icon="rotr"></i></button>
+              <button data-bulk="extract" class="icon-btn sm" data-tip="Simpan halaman terpilih sebagai PDF baru"><i data-icon="extract"></i></button>
+              <button data-bulk="del" class="icon-btn sm danger" data-tip="Hapus halaman terpilih"><i data-icon="trash"></i></button>
+              <button data-bulk="clear" class="icon-btn sm" data-tip="Batal pilih · Esc"><i data-icon="x"></i></button>
+            </div>
+          </div>
+          <div class="add-wrap">
+            <button id="btn-add-page" class="ghost add-btn"><i data-icon="plus"></i><span>Tambah halaman</span></button>
+            <div id="add-menu" class="menu hidden">
+              <button data-add="pdf"><i data-icon="merge"></i><div><b>Dari file PDF…</b><span>Gabungkan PDF lain ke sini</span></div></button>
+              <button data-add="blank"><i data-icon="page"></i><div><b>Halaman kosong</b><span>Ukuran sama dengan halaman di dekatnya</span></div></button>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <section id="viewer">
+        <div id="empty">
+          <div class="drop-card">
+            <div class="drop-icon"><i data-icon="upload"></i></div>
+            <h1>Edit PDF tanpa upload</h1>
+            <p>Seret satu atau beberapa file PDF ke sini, atau</p>
+            <button id="btn-open-empty" class="primary big"><i data-icon="file"></i><span>Pilih file PDF</span></button>
+            <ul class="features">
+              <li>Tambah &amp; edit teks</li>
+              <li>Tanda tangan</li>
+              <li>Coret &amp; tutup area</li>
+              <li>Gabung &amp; urutkan halaman</li>
+              <li>Sensor permanen</li>
+            </ul>
+            <p class="tip-multi">Pilih beberapa file sekaligus untuk menggabungkannya.</p>
+            <p class="privacy"><i data-icon="lock"></i> Semua diproses di komputer ini. Tidak ada koneksi internet.</p>
+          </div>
+        </div>
+        <div id="pages"></div>
+        <div id="ctxbar" class="ctxbar hidden"></div>
+      </section>
+    </main>
+
+    <footer class="statusbar">
+      <span class="local"><i data-icon="lock"></i> Diproses lokal · offline</span>
+      <span id="status-hint" class="hint"></span>
+      <span class="spacer"></span>
+      <span id="page-indicator">–</span>
+      <div class="zoom">
+        <button id="btn-zoom-out" class="icon-btn sm" data-tip="Perkecil"><i data-icon="minus"></i></button>
+        <input id="zoom-range" type="range" min="25" max="300" step="5" value="100" />
+        <button id="btn-zoom-in" class="icon-btn sm" data-tip="Perbesar"><i data-icon="plus"></i></button>
+        <span id="zoom-label">100%</span>
+        <button id="btn-fit" class="icon-btn sm" data-tip="Pas lebar"><i data-icon="fit"></i></button>
+      </div>
+    </footer>
+
+    <div id="toast" role="status"></div>
+    <div id="tip"></div>
+
+    <dialog id="sign-dialog">
+      <div class="sign-wrap">
+        <div class="dlg-head">
+          <div>
+            <h3>Tanda Tangan</h3>
+            <p class="dlg-sub">Pilih yang tersimpan, atau buat yang baru.</p>
+          </div>
+          <button type="button" class="icon-btn" data-close aria-label="Tutup"><i data-icon="x"></i></button>
+        </div>
+
+        <section id="sig-saved-section" class="sig-section">
+          <div class="sec-title">Tersimpan <span>Klik untuk langsung menempatkan</span></div>
+          <div id="sig-saved" class="saved-grid"></div>
+        </section>
+
+        <section class="sig-section">
+          <div class="sec-title">Buat baru</div>
+          <div class="seg" id="sig-modes">
+            <button type="button" data-tab="draw" class="active"><i data-icon="draw"></i> Gambar langsung</button>
+            <button type="button" data-tab="upload"><i data-icon="upload"></i> Upload foto</button>
+          </div>
+
+          <div class="tab" data-tab="draw">
+            <div class="pad-wrap">
+              <canvas id="sig-canvas"></canvas>
+              <div class="pad-line"></div>
+              <span class="pad-hint">Gambar tanda tangan di sini dengan mouse / touchpad</span>
+            </div>
+            <div class="row">
+              <div class="swatches" id="sig-colors">
+                <button type="button" data-color="#111111" class="active" style="--c:#111111" data-tip="Hitam"></button>
+                <button type="button" data-color="#1a3fb0" style="--c:#1a3fb0" data-tip="Biru"></button>
+                <button type="button" data-color="#b01a1a" style="--c:#b01a1a" data-tip="Merah"></button>
+              </div>
+              <label class="slider">Tebal <input id="sig-width" type="range" min="1" max="8" step="0.5" value="2.5" /></label>
+              <span class="spacer"></span>
+              <button type="button" id="sig-clear" class="ghost">Hapus coretan</button>
+            </div>
+          </div>
+
+          <div class="tab hidden" data-tab="upload">
+            <label class="file-drop">
+              <input id="sig-file" type="file" accept="image/png,image/jpeg,image/webp" hidden />
+              <div class="preview checker" id="sig-preview-box">
+                <img id="sig-preview" alt="" />
+                <span id="sig-file-hint"><i data-icon="upload"></i> Klik untuk memilih foto tanda tangan / stempel (PNG, JPG)</span>
+              </div>
+            </label>
+            <div class="row">
+              <label class="chk"><input id="sig-removebg" type="checkbox" checked /> Hapus background putih</label>
+              <label class="slider">Sensitivitas <input id="sig-threshold" type="range" min="120" max="250" value="200" /></label>
+              <span class="spacer"></span>
+              <button type="button" id="sig-repick" class="ghost hidden">Ganti foto</button>
+            </div>
+          </div>
+        </section>
+
+        <div class="dlg-foot">
+          <label class="chk"><input id="sig-remember" type="checkbox" checked /> Simpan untuk dipakai lagi</label>
+          <span class="spacer"></span>
+          <button type="button" class="ghost" data-close>Batal</button>
+          <button type="button" id="sig-use" class="primary" disabled><i data-icon="sign"></i> Tempatkan</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="choice-dialog">
+      <div class="choice-wrap">
+        <h3 id="choice-title"></h3>
+        <p id="choice-msg" class="dlg-sub"></p>
+        <div id="choice-options" class="choice-options"></div>
+        <div class="dlg-foot"><span class="spacer"></span><button type="button" class="ghost" data-close>Batal</button></div>
+      </div>
+    </dialog>
+
+    <dialog id="pw-dialog">
+      <form id="pw-form" class="pw-wrap">
+        <div class="pw-icon"><i data-icon="lock"></i></div>
+        <h3>PDF ini dikunci password</h3>
+        <p class="dlg-sub"><span id="pw-file"></span></p>
+        <div class="pw-field">
+          <input id="pw-input" type="password" autocomplete="off" placeholder="Masukkan password" />
+          <button type="button" id="pw-toggle" class="icon-btn sm" aria-label="Tampilkan password"><i data-icon="eye"></i></button>
+        </div>
+        <p id="pw-error" class="pw-error hidden"></p>
+        <p class="pw-note">Password hanya dipakai untuk membuka file di komputer ini dan tidak disimpan.</p>
+        <div class="dlg-foot">
+          <span class="spacer"></span>
+          <button type="button" class="ghost" id="pw-cancel">Batal</button>
+          <button type="submit" class="primary">Buka</button>
+        </div>
+      </form>
+    </dialog>
+
+    <div id="place-ghost" class="hidden">
+      <img alt="" />
+      <div class="place-label"></div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

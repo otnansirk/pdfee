@@ -1,0 +1,1892 @@
+import * as pdfjsLib from "pdfjs-dist";
+import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import { invoke } from "@tauri-apps/api/core";
+import { open as openDialog, save as saveDialog, ask } from "@tauri-apps/plugin-dialog";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { buildPdf, rectToUserSpace, hexToBytes } from "./export.js";
+import { setupSignatureDialog } from "./signature.js";
+import { FONTS, LINE_HEIGHT, guessFont } from "./fonts.js";
+import { ICONS, hydrateIcons } from "./icons.js";
+
+pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
+
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => document.querySelectorAll(s);
+const PDFJS_OPTS = {
+  cMapUrl: "/pdfjs/cmaps/",
+  cMapPacked: true,
+  standardFontDataUrl: "/pdfjs/standard_fonts/",
+  isEvalSupported: false,
+  enableXfa: false,
+};
+const COLORS = ["#111111", "#1a3fb0", "#b01a1a", "#137a3a", "#7a7f8c", "#ffffff"];
+
+// ---------------------------------------------------------------------------
+// State. Object coordinates are "view units at zoom 1" of the page as displayed
+// (after rotation); export.js converts them to PDF space.
+// ---------------------------------------------------------------------------
+const S = {
+  bytes: null,        // original PDF bytes (never modified)
+  workBytes: null,    // original with removed text runs (see strip.rs)
+  origPages: [],      // pdf.js pages of the original (for finding text)
+  origDoc: null,      // pdf.js doc of the original bytes
+  pdf: null,          // pdf.js doc of workBytes (what is displayed)
+  srcVersion: [],     // per original page: bumps when its working copy changes
+  pdfPages: [],
+  path: null,
+  name: "",
+  pages: [],          // [{id, src, rot}] in display order
+  objects: [],        // [{id, page, type, x, y, w, h, ...}]
+  removals: [],       // text runs removed from the original: [{key, page, x, y, dx, dy, size, width}]
+  images: {},         // imgId -> PNG data URL
+  zoom: 1,
+  tool: "select",
+  selected: null,
+  editing: null,
+  pending: null,
+  clipboard: null,
+  selPages: new Set(),  // pages selected in the sidebar
+  selAnchor: null,
+  currentPage: null,
+  sidebarActive: false,
+  dirty: false,
+  undo: [],
+  redo: [],
+  textCache: new Map(),
+  style: { font: "Helvetica", size: 12, color: "#111111", bold: false, italic: false, inkColor: "#1a3fb0", inkWidth: 2, rectColor: "#ffffff" },
+};
+let uid = 1;
+const newId = (p) => `${p}${uid++}`;
+
+// ---------------------------------------------------------------------------
+// Small helpers
+// ---------------------------------------------------------------------------
+let toastTimer;
+function toast(msg, isError = false, ms = 2800) {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.classList.toggle("error", isError);
+  t.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove("show"), ms);
+}
+
+const rotationOf = (entry) => (S.pdfPages[entry.src].rotate + entry.rot) % 360;
+const viewportOf = (entry, scale = 1) => S.pdfPages[entry.src].getViewport({ scale, rotation: rotationOf(entry) });
+const pageEl = (id) => document.querySelector(`.page[data-id="${id}"]`);
+const entryOf = (id) => S.pages.find((p) => p.id === id);
+const objById = (id) => S.objects.find((o) => o.id === id);
+const objEl = (id) => document.querySelector(`.obj[data-id="${id}"]`);
+const toHex = (r, g, b) => `#${[r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+
+// ---------------------------------------------------------------------------
+// Undo / redo
+// ---------------------------------------------------------------------------
+const snapshot = () => JSON.stringify({ pages: S.pages, objects: S.objects, removals: S.removals });
+
+function pushUndo() {
+  S.undo.push(snapshot());
+  if (S.undo.length > 150) S.undo.shift();
+  S.redo = [];
+  setDirty(true);
+}
+
+async function restore(snap) {
+  const st = JSON.parse(snap);
+  const pagesChanged = JSON.stringify(st.pages) !== JSON.stringify(S.pages);
+  const removalsChanged = JSON.stringify(st.removals) !== JSON.stringify(S.removals);
+  S.pages = st.pages;
+  S.objects = st.objects;
+  S.removals = st.removals;
+  S.selected = null;
+  S.editing = null;
+  if (removalsChanged) await applyRemovals();
+  if (pagesChanged) buildPages();
+  else S.pages.forEach((p) => { renderObjects(p.id); renderTextBoxes(p.id); });
+  refreshUi();
+}
+
+async function undo() {
+  commitEditing();
+  if (!S.undo.length) return;
+  S.redo.push(snapshot());
+  await restore(S.undo.pop());
+  setDirty(true);
+}
+async function redo() {
+  if (!S.redo.length) return;
+  S.undo.push(snapshot());
+  await restore(S.redo.pop());
+  setDirty(true);
+}
+
+function setDirty(v) {
+  S.dirty = v;
+  const fn = $("#file-name");
+  fn.textContent = S.name || "Belum ada dokumen";
+  fn.classList.toggle("dirty", v && !!S.pdf);
+  document.title = `${v ? "● " : ""}${S.name || "DocsEditor"} — DocsEditor`;
+  $("#btn-save").disabled = !S.pdf;
+  $("#btn-undo").disabled = !S.undo.length;
+  $("#btn-redo").disabled = !S.redo.length;
+}
+
+// ---------------------------------------------------------------------------
+// Open
+// ---------------------------------------------------------------------------
+async function confirmDiscard() {
+  if (!S.dirty) return true;
+  return ask("Perubahan belum disimpan. Buang perubahan?", { title: "DocsEditor", kind: "warning" });
+}
+
+/**
+ * Read a PDF from disk and make it editable (asks for a password if it is locked).
+ * Returns {bytes, usedPassword} or null when cancelled / failed.
+ */
+async function readPdfBytes(path) {
+  const name = path.split("/").pop();
+  let raw;
+  try {
+    raw = new Uint8Array(await invoke("read_file", { path }));
+  } catch (e) {
+    toast(`Gagal membuka ${name}: ${e}`, true, 5000);
+    return null;
+  }
+  // Decrypt password-protected PDFs in memory (the file on disk is not changed).
+  let password = "";
+  let error = "";
+  for (;;) {
+    try {
+      const res = new Uint8Array(await invoke("prepare_pdf", raw, {
+        headers: { "x-password": encodeURIComponent(password) },
+      }));
+      return { bytes: res.slice(1), usedPassword: res[0] === 1 && !!password };
+    } catch (e) {
+      const msg = String(e);
+      if (msg === "NEED_PASSWORD" || msg === "WRONG_PASSWORD") {
+        if (msg === "WRONG_PASSWORD") error = "Password salah. Coba lagi.";
+        password = await askPassword(name, error);
+        if (password == null) return null;
+        continue;
+      }
+      toast(`Gagal membuka ${name}: ${msg}`, true, 5000);
+      return null;
+    }
+  }
+}
+
+async function openPath(path, { skipConfirm = false } = {}) {
+  if (!skipConfirm && !(await confirmDiscard())) return false;
+  const res = await readPdfBytes(path);
+  if (!res) return false;
+  const ok = await loadPdf(res.bytes, path);
+  if (ok && res.usedPassword) toast("PDF berhasil dibuka. Catatan: file hasil simpan tidak dikunci password.", false, 5000);
+  return ok;
+}
+
+/** Open several PDFs as one document: the first is opened, the rest are appended. */
+async function openPaths(paths) {
+  if (!paths.length) return;
+  if (!(await confirmDiscard())) return;
+  if (!(await openPath(paths[0], { skipConfirm: true }))) return;
+  if (paths.length > 1) await insertFiles(paths.slice(1), S.pages.length);
+}
+
+/** Password prompt. Resolves to the password, or null when cancelled. */
+function askPassword(fileName, error = "") {
+  const dlg = $("#pw-dialog");
+  const input = $("#pw-input");
+  $("#pw-file").textContent = fileName;
+  $("#pw-error").textContent = error;
+  $("#pw-error").classList.toggle("hidden", !error);
+  input.value = "";
+  input.type = "password";
+  dlg.showModal();
+  input.focus();
+  if (error) {
+    const f = input.parentElement;
+    f.classList.remove("shake");
+    void f.offsetWidth;
+    f.classList.add("shake");
+  }
+  return new Promise((resolve) => {
+    const done = (val) => {
+      dlg.removeEventListener("close", onClose);
+      $("#pw-form").removeEventListener("submit", onSubmit);
+      if (dlg.open) dlg.close();
+      resolve(val);
+    };
+    const onSubmit = (e) => { e.preventDefault(); if (input.value) done(input.value); };
+    const onClose = () => done(null);
+    $("#pw-form").addEventListener("submit", onSubmit);
+    dlg.addEventListener("close", onClose);
+  });
+}
+
+/** Bundled DejaVu Sans, used for characters the standard PDF fonts don't have. */
+async function loadFallbackFonts() {
+  const get = async (f) => new Uint8Array(await (await fetch(`/fonts/${f}`)).arrayBuffer());
+  const [regular, bold] = await Promise.all([get("DejaVuSans.ttf"), get("DejaVuSans-Bold.ttf")]);
+  return { regular, bold };
+}
+
+/** Run the Rust redaction engine. Returns the new bytes and its report. */
+async function redactPdf(bytes, targets) {
+  const res = new Uint8Array(await invoke("redact_pdf", bytes, {
+    headers: { "x-targets": encodeURIComponent(JSON.stringify(targets)) },
+  }));
+  const len = new DataView(res.buffer, res.byteOffset).getUint32(0, true);
+  return {
+    report: JSON.parse(new TextDecoder().decode(res.subarray(4, 4 + len))),
+    bytes: res.slice(4 + len),
+  };
+}
+
+async function loadPdf(bytes, path) {
+  let pdf;
+  try {
+    pdf = await pdfjsLib.getDocument({ ...PDFJS_OPTS, data: bytes.slice() }).promise;
+  } catch (e) {
+    toast(`File bukan PDF yang valid: ${e.message || e}`, true, 5000);
+    return false;
+  }
+  if (S.pdf && S.pdf !== S.origDoc) S.pdf.destroy();
+  if (S.origDoc) S.origDoc.destroy();
+  S.origDoc = pdf;
+  S.pdf = pdf;
+  S.bytes = bytes;
+  S.workBytes = bytes;
+  S.path = path;
+  S.name = path.split("/").pop();
+  S.pdfPages = [];
+  for (let i = 1; i <= pdf.numPages; i++) S.pdfPages.push(await pdf.getPage(i));
+  S.origPages = S.pdfPages;
+  S.pages = S.pdfPages.map((_, i) => ({ id: newId("p"), src: i, rot: 0 }));
+  S.objects = [];
+  S.removals = [];
+  S.srcVersion = [];
+  appliedKeys = new Map();
+  S.images = {};
+  S.undo = [];
+  S.redo = [];
+  S.selected = null;
+  S.editing = null;
+  S.textCache.clear();
+  S.selPages.clear();
+  S.selAnchor = null;
+  document.body.classList.remove("no-doc");
+  setDirty(false);
+  S.zoom = fitZoom();
+  updateZoomUi();
+  buildPages();
+  $("#viewer").scrollTop = 0;
+  refreshUi();
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// Permanent text removal (Rust, redact.rs). The displayed document is rebuilt
+// from the original bytes + the list of removals, so undo is exact.
+// ---------------------------------------------------------------------------
+let removalQueue = Promise.resolve();
+let appliedKeys = new Map(); // removal key -> source page, as currently displayed
+
+function applyRemovals() {
+  removalQueue = removalQueue.then(async () => {
+    // Only pages whose set of removals changed need to be re-rendered.
+    const nowKeys = new Map(S.removals.map((r) => [r.key, r.page]));
+    const changed = new Set();
+    nowKeys.forEach((pg, k) => { if (!appliedKeys.has(k)) changed.add(pg); });
+    appliedKeys.forEach((pg, k) => { if (!nowKeys.has(k)) changed.add(pg); });
+    appliedKeys = nowKeys;
+
+    let counts = [];
+    let bytes = S.bytes;
+    if (S.removals.length) {
+      const out = await redactPdf(S.bytes, S.removals.map(({ key, ...t }) => t));
+      counts = out.report.glyphs;
+      bytes = out.bytes;
+    }
+    const doc = await pdfjsLib.getDocument({ ...PDFJS_OPTS, data: bytes.slice() }).promise;
+    const pages = [];
+    for (let i = 1; i <= doc.numPages; i++) pages.push(await doc.getPage(i));
+    const old = S.pdf;
+    S.pdf = doc;
+    S.pdfPages = pages;
+    S.workBytes = bytes;
+    changed.forEach((src) => (S.srcVersion[src] = (S.srcVersion[src] || 0) + 1));
+    // The original stays alive for text lookup; older working copies can go.
+    if (old && old !== S.origDoc) setTimeout(() => old.destroy(), 3000);
+    // Swap in the new renders off-screen first, so nothing blinks.
+    const renders = [];
+    for (const entry of S.pages) {
+      if (!changed.has(entry.src)) continue;
+      const div = pageEl(entry.id);
+      if (div) renders.push(renderCanvas(div));
+      renderThumb(entry);
+    }
+    await Promise.all(renders); // resolve once the updated pages are on screen
+    return counts;
+  });
+  return removalQueue;
+}
+
+// ---------------------------------------------------------------------------
+// Pages, lazy canvas rendering, thumbnails
+// ---------------------------------------------------------------------------
+let observer;
+let renderGen = 0;
+
+function buildPages() {
+  renderGen++;
+  const container = $("#pages");
+  container.innerHTML = "";
+  observer?.disconnect();
+  observer = new IntersectionObserver(
+    (entries) => entries.forEach((en) => en.isIntersecting && renderCanvas(en.target)),
+    { root: $("#viewer"), rootMargin: "800px 0px" },
+  );
+  S.pages.forEach((entry) => {
+    const vp = viewportOf(entry, S.zoom);
+    const div = document.createElement("div");
+    div.className = "page";
+    div.dataset.id = entry.id;
+    div.style.width = `${Math.floor(vp.width)}px`;
+    div.style.height = `${Math.floor(vp.height)}px`;
+    div.innerHTML = `<canvas class="render"></canvas><div class="overlay tool-${S.tool}"></div>`;
+    container.appendChild(div);
+    attachOverlay(div.querySelector(".overlay"), entry.id);
+    observer.observe(div);
+    renderObjects(entry.id);
+    renderTextBoxes(entry.id);
+  });
+  buildThumbs();
+  refreshUi();
+}
+
+async function renderCanvas(div, force = false) {
+  const gen = renderGen;
+  const entry0 = entryOf(div.dataset.id);
+  const key = `${S.zoom}|${entry0 ? S.srcVersion[entry0.src] || 0 : 0}`;
+  if (!force && div.dataset.rendered === key) return;
+  div.dataset.rendered = key;
+  const entry = entryOf(div.dataset.id);
+  if (!entry) return;
+  const dpr = window.devicePixelRatio || 1;
+  const vp = viewportOf(entry, S.zoom * dpr);
+  const canvas = document.createElement("canvas");
+  canvas.className = "render";
+  canvas.width = Math.floor(vp.width);
+  canvas.height = Math.floor(vp.height);
+  try {
+    await S.pdfPages[entry.src].render({ canvasContext: canvas.getContext("2d"), viewport: vp }).promise;
+  } catch (e) {
+    if (e?.name !== "RenderingCancelledException") console.error(e);
+    return;
+  }
+  if (gen !== renderGen || !div.isConnected) return;
+  div.querySelector("canvas.render").replaceWith(canvas);
+}
+
+function buildThumbs() {
+  const wrap = $("#thumbs");
+  wrap.innerHTML = "";
+  $("#page-count").textContent = S.pages.length;
+  S.pages.forEach((entry, idx) => {
+    const t = document.createElement("div");
+    t.className = "thumb";
+    t.dataset.id = entry.id;
+    t.innerHTML = `
+      <div class="frame"><canvas></canvas></div>
+      <div class="num">${idx + 1}</div>
+      <div class="tactions">
+        <button data-a="rotl" data-tip="Putar kiri">${ICONS.rotl}</button>
+        <button data-a="rotr" data-tip="Putar kanan">${ICONS.rotr}</button>
+        <button data-a="up" data-tip="Pindah ke atas" ${idx === 0 ? "disabled" : ""}>${ICONS.up}</button>
+        <button data-a="down" data-tip="Pindah ke bawah" ${idx === S.pages.length - 1 ? "disabled" : ""}>${ICONS.down}</button>
+        <button data-a="del" data-tip="Hapus halaman" class="danger">${ICONS.trash}</button>
+      </div>`;
+    t.classList.toggle("selected", S.selPages.has(entry.id));
+    t.addEventListener("click", (e) => {
+      const a = e.target.closest("button")?.dataset.a;
+      if (a) pageAction(entry.id, a);
+    });
+    bindThumbDrag(t, entry);
+    wrap.appendChild(t);
+    renderThumb(entry);
+  });
+  updateCurrentPage();
+  updateSelBar();
+}
+
+// ---- Page selection in the sidebar (click, Ctrl+click, Shift+click)
+function clickThumb(entry, e) {
+  S.sidebarActive = true;
+  const ids = S.pages.map((p) => p.id);
+  if (e.shiftKey && S.selAnchor && ids.includes(S.selAnchor)) {
+    const [a, b] = [ids.indexOf(S.selAnchor), ids.indexOf(entry.id)].sort((x, y) => x - y);
+    S.selPages = new Set(ids.slice(a, b + 1));
+  } else if (e.ctrlKey || e.metaKey) {
+    if (S.selPages.has(entry.id)) S.selPages.delete(entry.id);
+    else S.selPages.add(entry.id);
+    S.selAnchor = entry.id;
+  } else {
+    S.selPages = new Set([entry.id]);
+    S.selAnchor = entry.id;
+    pageEl(entry.id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+  $$(".thumb").forEach((t) => t.classList.toggle("selected", S.selPages.has(t.dataset.id)));
+  updateSelBar();
+}
+
+function clearPageSelection() {
+  S.selPages.clear();
+  $$(".thumb.selected").forEach((t) => t.classList.remove("selected"));
+  updateSelBar();
+}
+
+function updateSelBar() {
+  const n = [...S.selPages].filter((id) => entryOf(id)).length;
+  $("#sel-bar").classList.toggle("hidden", !n);
+  $("#sel-count").textContent = `${n} halaman dipilih`;
+}
+
+function selectedPageIds() {
+  return S.pages.filter((p) => S.selPages.has(p.id)).map((p) => p.id);
+}
+
+// ---- Drag thumbnails to reorder (pointer based; also moves a multi-selection)
+function bindThumbDrag(t, entry) {
+  t.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || e.target.closest("button")) return;
+    e.preventDefault();
+    const sx = e.clientX, sy = e.clientY;
+    const list = $("#thumbs");
+    let dragging = false, ghost = null, line = null, dropIdx = null, scrollTimer = null;
+    const ids = S.selPages.has(entry.id) ? selectedPageIds() : [entry.id];
+
+    const start = () => {
+      dragging = true;
+      ghost = document.createElement("div");
+      ghost.className = "thumb-ghost";
+      const src = t.querySelector("canvas");
+      const c = document.createElement("canvas");
+      c.width = src.width; c.height = src.height;
+      c.getContext("2d").drawImage(src, 0, 0);
+      ghost.appendChild(c);
+      if (ids.length > 1) ghost.insertAdjacentHTML("beforeend", `<span class="count">${ids.length}</span>`);
+      document.body.appendChild(ghost);
+      line = document.createElement("div");
+      line.className = "drop-line";
+      list.appendChild(line);
+      $$(".thumb").forEach((x) => ids.includes(x.dataset.id) && x.classList.add("lifted"));
+    };
+    const move = (ev) => {
+      if (!dragging) {
+        if (Math.hypot(ev.clientX - sx, ev.clientY - sy) < 6) return;
+        start();
+      }
+      ghost.style.transform = `translate(${ev.clientX + 10}px, ${ev.clientY + 10}px)`;
+      dropIdx = thumbIndexAt(ev.clientY);
+      placeDropLine(line, dropIdx);
+      // auto-scroll near the edges
+      const r = list.getBoundingClientRect();
+      clearInterval(scrollTimer);
+      const dir = ev.clientY < r.top + 40 ? -1 : ev.clientY > r.bottom - 40 ? 1 : 0;
+      if (dir) scrollTimer = setInterval(() => (list.scrollTop += dir * 12), 16);
+    };
+    const up = (ev) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      clearInterval(scrollTimer);
+      if (!dragging) return clickThumb(entry, ev);
+      ghost.remove();
+      line.remove();
+      $$(".thumb.lifted").forEach((x) => x.classList.remove("lifted"));
+      if (dropIdx != null) movePages(ids, dropIdx);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  });
+}
+
+/** Index (0..n) where a drop at screen y would insert, based on thumbnail midpoints. */
+function thumbIndexAt(y) {
+  const thumbs = [...$$(".thumb")];
+  for (let i = 0; i < thumbs.length; i++) {
+    const r = thumbs[i].getBoundingClientRect();
+    if (y < r.top + r.height / 2) return i;
+  }
+  return thumbs.length;
+}
+
+function placeDropLine(line, idx) {
+  const thumbs = [...$$(".thumb")];
+  const top = idx < thumbs.length ? thumbs[idx].offsetTop - 7 : thumbs[thumbs.length - 1].offsetTop + thumbs[thumbs.length - 1].offsetHeight + 1;
+  line.style.top = `${top}px`; // #thumbs is the offsetParent
+}
+
+function movePages(ids, idx) {
+  const moving = S.pages.filter((p) => ids.includes(p.id));
+  const before = S.pages.slice(0, idx).filter((p) => !ids.includes(p.id)).length;
+  const rest = S.pages.filter((p) => !ids.includes(p.id));
+  rest.splice(before, 0, ...moving);
+  if (rest.every((p, i) => p === S.pages[i])) return;
+  pushUndo();
+  S.pages = rest;
+  buildPages();
+  pageEl(moving[0].id)?.scrollIntoView({ block: "start" });
+}
+
+// ---- Adding pages: blank pages and pages from other PDFs are appended to the working
+// document in memory, then placed anywhere. Unused pages are dropped when saving.
+async function appendToDocument(build) {
+  const { PDFDocument } = await import("pdf-lib");
+  const base = await PDFDocument.load(S.bytes, { updateMetadata: false });
+  const first = base.getPageCount();
+  await build(base, PDFDocument);
+  const count = base.getPageCount();
+  await reloadSource(await base.save({ useObjectStreams: false }));
+  return Array.from({ length: count - first }, (_, i) => first + i);
+}
+
+async function reloadSource(bytes) {
+  const doc = await pdfjsLib.getDocument({ ...PDFJS_OPTS, data: bytes.slice() }).promise;
+  const pages = [];
+  for (let i = 1; i <= doc.numPages; i++) pages.push(await doc.getPage(i));
+  const oldOrig = S.origDoc;
+  S.bytes = bytes;
+  S.origDoc = doc;
+  S.origPages = pages;
+  await applyRemovals(); // rebuilds the displayed copy from the new bytes
+  if (oldOrig && oldOrig !== S.pdf) setTimeout(() => oldOrig.destroy(), 3000);
+}
+
+/** Where new pages go: after the selection, else after the page in view. */
+function insertIndex() {
+  const ids = S.pages.map((p) => p.id);
+  const sel = selectedPageIds();
+  if (sel.length) return ids.indexOf(sel[sel.length - 1]) + 1;
+  const cur = ids.indexOf(S.currentPage);
+  return cur >= 0 ? cur + 1 : S.pages.length;
+}
+
+async function insertBlank(at = insertIndex()) {
+  commitEditing();
+  const near = S.pages[Math.max(0, at - 1)];
+  const view = S.pdfPages[near.src].view;
+  const [w, h] = [view[2] - view[0], view[3] - view[1]];
+  const rot = rotationOf(near);
+  pushUndo();
+  const [src] = await appendToDocument((base) => { base.addPage([w, h]); });
+  const entry = { id: newId("p"), src, rot };
+  S.pages.splice(at, 0, entry);
+  S.selPages = new Set([entry.id]);
+  buildPages();
+  pageEl(entry.id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  toast(`Halaman kosong ditambahkan sebagai halaman ${at + 1}.`);
+}
+
+async function insertFiles(paths, at = insertIndex()) {
+  commitEditing();
+  const files = [];
+  for (const path of paths) {
+    const res = await readPdfBytes(path);
+    if (res) files.push({ name: path.split("/").pop(), bytes: res.bytes });
+  }
+  if (!files.length) return;
+  toast("Menggabungkan…", false, 10000);
+  pushUndo();
+  let srcs;
+  try {
+    srcs = await appendToDocument(async (base, PDFDocument) => {
+      for (const f of files) {
+        const other = await PDFDocument.load(f.bytes, { updateMetadata: false });
+        const copied = await base.copyPages(other, other.getPageIndices());
+        copied.forEach((p) => base.addPage(p));
+      }
+    });
+  } catch (e) {
+    S.undo.pop();
+    return toast(`Gagal menggabungkan: ${e.message || e}`, true, 5000);
+  }
+  const entries = srcs.map((src) => ({ id: newId("p"), src, rot: 0 }));
+  S.pages.splice(at, 0, ...entries);
+  S.selPages = new Set(entries.map((e) => e.id));
+  buildPages();
+  pageEl(entries[0].id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  const label = files.length === 1 ? files[0].name : `${files.length} file`;
+  toast(`${entries.length} halaman dari ${label} ditambahkan. Seret thumbnail untuk mengatur urutan.`, false, 4500);
+}
+
+async function pickFilesToInsert() {
+  const picked = await openDialog({ multiple: true, filters: [{ name: "PDF", extensions: ["pdf", "PDF"] }] });
+  const paths = Array.isArray(picked) ? picked : picked ? [picked] : [];
+  if (paths.length) await insertFiles(paths);
+}
+
+async function bulkAction(action) {
+  const ids = selectedPageIds();
+  if (action === "clear") return clearPageSelection();
+  if (!ids.length) return;
+  if (action === "extract") return savePdf({ pageIds: ids });
+  commitEditing();
+  if (action === "del") {
+    if (ids.length >= S.pages.length) return toast("Tidak bisa menghapus semua halaman.", true);
+    pushUndo();
+    S.pages = S.pages.filter((p) => !ids.includes(p.id));
+    S.objects = S.objects.filter((o) => !ids.includes(o.page));
+    S.selPages.clear();
+    toast(`${ids.length} halaman dihapus. Ctrl+Z untuk membatalkan.`);
+  } else if (action === "rotr") {
+    pushUndo();
+    for (const id of ids) {
+      const entry = entryOf(id);
+      await rotateObjects(entry, 90);
+      entry.rot = (entry.rot + 90) % 360;
+    }
+  }
+  S.selected = null;
+  buildPages();
+}
+
+/** Render into a fresh canvas and swap it in when done (no blank flash). */
+async function renderThumb(entry) {
+  const old = document.querySelector(`.thumb[data-id="${entry.id}"] canvas`);
+  if (!old) return;
+  const vp = viewportOf(entry, 300 / viewportOf(entry).width);
+  const c = document.createElement("canvas");
+  c.width = Math.floor(vp.width);
+  c.height = Math.floor(vp.height);
+  try {
+    await S.pdfPages[entry.src].render({ canvasContext: c.getContext("2d"), viewport: vp }).promise;
+  } catch {
+    return;
+  }
+  const cur = document.querySelector(`.thumb[data-id="${entry.id}"] canvas`);
+  if (cur) cur.replaceWith(c);
+}
+
+function updateCurrentPage() {
+  const viewer = $("#viewer");
+  const mid = viewer.scrollTop + viewer.clientHeight / 3;
+  let current = null, n = 0;
+  $$(".page").forEach((div, i) => {
+    if (div.offsetTop <= mid) { current = div.dataset.id; n = i + 1; }
+  });
+  if (!current && S.pages.length) { current = S.pages[0].id; n = 1; }
+  S.currentPage = current;
+  $("#page-indicator").textContent = S.pages.length ? `Halaman ${n} / ${S.pages.length}` : "–";
+  $$(".thumb").forEach((t) => t.classList.toggle("current", t.dataset.id === current));
+  const ct = document.querySelector(".thumb.current");
+  const list = $("#thumbs");
+  if (ct && (ct.offsetTop < list.scrollTop || ct.offsetTop + ct.offsetHeight > list.scrollTop + list.clientHeight)) {
+    list.scrollTo({ top: ct.offsetTop - 40, behavior: "smooth" });
+  }
+}
+
+async function pageAction(id, action) {
+  commitEditing();
+  const i = S.pages.findIndex((p) => p.id === id);
+  const entry = S.pages[i];
+  if (action === "del") {
+    if (S.pages.length === 1) return toast("PDF harus punya minimal 1 halaman.", true);
+    pushUndo();
+    S.pages.splice(i, 1);
+    S.objects = S.objects.filter((o) => o.page !== id);
+    S.selPages.delete(id);
+  } else if (action === "rotl" || action === "rotr") {
+    const delta = action === "rotr" ? 90 : 270;
+    pushUndo();
+    await rotateObjects(entry, delta);
+    entry.rot = (entry.rot + delta) % 360;
+  } else if (action === "up" && i > 0) {
+    pushUndo();
+    [S.pages[i - 1], S.pages[i]] = [S.pages[i], S.pages[i - 1]];
+  } else if (action === "down" && i < S.pages.length - 1) {
+    pushUndo();
+    [S.pages[i + 1], S.pages[i]] = [S.pages[i], S.pages[i + 1]];
+  } else return;
+  S.selected = null;
+  buildPages();
+}
+
+/** Keep objects on the same spot of the paper when the page is rotated. */
+async function rotateObjects(entry, delta) {
+  const vp = viewportOf(entry);
+  const W = vp.width, H = vp.height;
+  const rotPt = (x, y) => (delta === 90 ? [H - y, x] : [y, W - x]);
+  for (const o of S.objects.filter((o) => o.page === entry.id)) {
+    if (o.type === "text") {
+      const [nx, ny] = rotPt(o.x, o.y);
+      o.x = delta === 90 ? nx - o.w : nx;
+      o.y = delta === 90 ? ny : ny - o.h;
+      continue;
+    }
+    const a = rotPt(o.x, o.y), b = rotPt(o.x + o.w, o.y + o.h);
+    if (o.type === "ink") {
+      const sx = o.w / o.w0, sy = o.h / o.h0;
+      o.strokes = o.strokes.map((st) => st.map(([px, py]) => {
+        const ax = px * sx, ay = py * sy;
+        return delta === 90 ? [o.h - ay, ax] : [ay, o.w - ax];
+      }));
+      [o.w0, o.h0] = [o.h, o.w];
+    } else if (o.type === "image") {
+      o.img = await rotateImage(o.img, delta);
+    }
+    [o.w, o.h] = [o.h, o.w];
+    o.x = Math.min(a[0], b[0]);
+    o.y = Math.min(a[1], b[1]);
+  }
+}
+
+async function rotateImage(imgId, delta) {
+  const img = new Image();
+  img.src = S.images[imgId];
+  await img.decode();
+  const c = document.createElement("canvas");
+  c.width = img.naturalHeight;
+  c.height = img.naturalWidth;
+  const ctx = c.getContext("2d");
+  ctx.translate(c.width / 2, c.height / 2);
+  ctx.rotate((delta * Math.PI) / 180);
+  ctx.drawImage(img, -img.naturalWidth / 2, -img.naturalHeight / 2);
+  const id = newId("img");
+  S.images[id] = c.toDataURL("image/png");
+  return id;
+}
+
+// ---------------------------------------------------------------------------
+// Objects on the overlay
+// ---------------------------------------------------------------------------
+function makeObjEl(o) {
+  const z = S.zoom;
+  const el = document.createElement("div");
+  el.className = `obj ${o.type}${o.cover ? " cover" : ""}`;
+  el.dataset.id = o.id;
+  el.style.left = `${o.x * z}px`;
+  el.style.top = `${o.y * z}px`;
+  if (o.type === "text") {
+    el.textContent = o.str;
+    Object.assign(el.style, {
+      fontFamily: FONTS[o.font].css,
+      fontSize: `${o.size * z}px`,
+      fontWeight: o.bold ? "bold" : "normal",
+      fontStyle: o.italic ? "italic" : "normal",
+      color: o.color,
+    });
+  } else {
+    el.style.width = `${o.w * z}px`;
+    el.style.height = `${o.h * z}px`;
+    if (o.type === "rect") el.style.background = o.color;
+    if (o.type === "image") el.innerHTML = `<img src="${S.images[o.img]}" draggable="false" alt="" />`;
+    if (o.type === "ink") {
+      const sw = o.width * z * Math.min(o.w / o.w0, o.h / o.h0);
+      const lines = o.strokes
+        .map((st) => `<polyline vector-effect="non-scaling-stroke" points="${st.map((p) => p.join(",")).join(" ")}"/>`)
+        .join("");
+      el.innerHTML = `<svg viewBox="0 0 ${o.w0} ${o.h0}" preserveAspectRatio="none"><g fill="none" stroke="${o.color}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round">${lines}</g></svg>`;
+    }
+  }
+  if (S.selected === o.id && S.editing !== o.id) {
+    el.classList.add("sel");
+    el.insertAdjacentHTML("beforeend", ["nw", "ne", "sw", "se"].map((d) => `<div class="handle ${d}" data-dir="${d}"></div>`).join(""));
+  }
+  return el;
+}
+
+function measureText(o, el) {
+  if (o.type === "text" && el.isConnected) {
+    o.w = el.offsetWidth / S.zoom;
+    o.h = el.offsetHeight / S.zoom;
+  }
+}
+
+function renderObjects(pageId) {
+  const div = pageEl(pageId);
+  if (!div) return;
+  const overlay = div.querySelector(".overlay");
+  overlay.querySelectorAll(".obj").forEach((el) => el.remove());
+  for (const o of S.objects.filter((o) => o.page === pageId)) {
+    const el = makeObjEl(o);
+    overlay.appendChild(el);
+    measureText(o, el);
+  }
+}
+
+/** Re-render one object in place (cheap; used while dragging/resizing). */
+function updateObj(o) {
+  const old = objEl(o.id);
+  if (!old) return renderObjects(o.page);
+  const el = makeObjEl(o);
+  old.replaceWith(el);
+  measureText(o, el);
+  positionCtxbar();
+}
+
+function select(id) {
+  if (S.editing && S.editing !== id) commitEditing();
+  const prev = S.selected && objById(S.selected);
+  S.selected = id;
+  if (prev) updateObj(prev);
+  const o = id && objById(id);
+  if (o) updateObj(o);
+  refreshUi();
+}
+
+// ---------------------------------------------------------------------------
+// Text editing
+// ---------------------------------------------------------------------------
+function startEditing(id) {
+  const o = objById(id);
+  if (!o || o.type !== "text") return;
+  S.selected = id;
+  S.editing = id;
+  updateObj(o);
+  const el = objEl(id);
+  el.contentEditable = "plaintext-only";
+  if (el.contentEditable !== "plaintext-only") el.contentEditable = "true";
+  el.classList.add("editing");
+  el.focus();
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  const sel = window.getSelection();
+  sel.removeAllRanges();
+  sel.addRange(range);
+  el.addEventListener("input", () => { measureText(o, el); positionCtxbar(); });
+  el.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); commitEditing(true); }
+  });
+  refreshUi();
+}
+
+function commitEditing(keepSelected = true) {
+  if (!S.editing) return;
+  const id = S.editing;
+  S.editing = null;
+  const o = objById(id);
+  const el = objEl(id);
+  if (!o) return;
+  const str = (el ? el.innerText : o.str).replace(/ /g, " ").replace(/\n$/, "");
+  if (!str.trim()) {
+    // Empty text is dropped. For an edited PDF text run this means: the text is deleted.
+    S.objects = S.objects.filter((x) => x.id !== id);
+    S.selected = null;
+  } else {
+    o.str = str;
+    if (!keepSelected) S.selected = null;
+  }
+  renderObjects(o.page);
+  refreshUi();
+}
+
+// ---------------------------------------------------------------------------
+// "Edit Teks": clickable boxes on existing text runs of the original PDF
+// ---------------------------------------------------------------------------
+/** Bounding box (PDF user space) of a pdf.js text run, used to remove exactly its glyphs. */
+function runRect(page, [a, b, c, d, e, f], width) {
+  const dl = Math.hypot(a, b) || 1, ul = Math.hypot(c, d) || 1;
+  const size = ul;
+  const dir = [a / dl, b / dl], up = [c / ul, d / ul];
+  const pts = [];
+  for (const along of [0, width]) {
+    for (const h of [-0.15 * size, 0.85 * size]) {
+      pts.push([e + dir[0] * along + up[0] * h, f + dir[1] * along + up[1] * h]);
+    }
+  }
+  const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+  return { page, x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys), images: false };
+}
+
+async function getTextItems(entry) {
+  const key = `${entry.src}:${rotationOf(entry)}`;
+  if (S.textCache.has(key)) return S.textCache.get(key);
+  const page = S.origPages[entry.src];
+  const tc = await page.getTextContent();
+  const vp = page.getViewport({ scale: 1, rotation: rotationOf(entry) });
+  const items = [];
+  tc.items.forEach((it, i) => {
+    if (!it.str || !it.str.trim()) return;
+    const tx = pdfjsLib.Util.transform(vp.transform, it.transform);
+    if (Math.abs(Math.atan2(tx[1], tx[0])) > 0.02) return; // only text that reads horizontally on screen
+    const [a, b, c, d, e, f] = it.transform;
+    const dirLen = Math.hypot(a, b) || 1;
+    const size = Math.hypot(tx[2], tx[3]);
+    const style = tc.styles[it.fontName] || {};
+    items.push({
+      key: `${entry.src}:${i}`,
+      str: it.str,
+      x: tx[4],
+      baseline: tx[5],
+      size,
+      w: it.width * (Math.hypot(tx[0], tx[1]) / dirLen),
+      ...guessFont(it.fontName, style.fontFamily),
+      target: runRect(entry.src, it.transform, it.width),
+    });
+  });
+  S.textCache.set(key, items);
+  return items;
+}
+
+async function renderTextBoxes(pageId) {
+  const div = pageEl(pageId);
+  const entry = entryOf(pageId);
+  if (!div || !entry) return;
+  const overlay = div.querySelector(".overlay");
+  overlay.querySelectorAll(".tbox").forEach((el) => el.remove());
+  if (S.tool !== "edittext") return;
+  const items = await getTextItems(entry);
+  if (S.tool !== "edittext") return;
+  overlay.querySelectorAll(".tbox").forEach((el) => el.remove());
+  const z = S.zoom;
+  const used = new Set([...S.removals.map((r) => r.key), ...S.objects.map((o) => o.fromText).filter(Boolean)]);
+  for (const it of items) {
+    if (used.has(it.key)) continue;
+    const b = document.createElement("div");
+    b.className = "tbox";
+    Object.assign(b.style, {
+      left: `${(it.x - 1) * z}px`,
+      top: `${(it.baseline - it.size * 0.9) * z}px`,
+      width: `${(it.w + 2) * z}px`,
+      height: `${it.size * 1.15 * z}px`,
+    });
+    b.addEventListener("pointerdown", (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      editExistingText(pageId, it, div);
+    });
+    overlay.insertBefore(b, overlay.firstChild);
+  }
+}
+
+/** Find the background and the ink color of a text run from the rendered page. */
+function sampleColors(div, it) {
+  const canvas = div.querySelector("canvas.render");
+  const fallback = { bg: "#ffffff", fg: "#111111" };
+  if (!canvas?.width) return fallback;
+  const k = canvas.width / div.clientWidth * S.zoom;
+  const x0 = Math.max(0, Math.floor(it.x * k)), y0 = Math.max(0, Math.floor((it.baseline - it.size * 0.8) * k));
+  const w = Math.max(1, Math.min(canvas.width - x0, Math.ceil(it.w * k)));
+  const h = Math.max(1, Math.min(canvas.height - y0, Math.ceil(it.size * 0.95 * k)));
+  try {
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    const d = ctx.getImageData(x0, y0, w, h).data;
+    // background = most common color; text = the pixel furthest from it
+    const counts = new Map();
+    for (let i = 0; i < d.length; i += 16) {
+      const key = ((d[i] >> 3) << 10) | ((d[i + 1] >> 3) << 5) | (d[i + 2] >> 3);
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+    let bgKey = 0, best = -1;
+    counts.forEach((n, key) => { if (n > best) { best = n; bgKey = key; } });
+    const bg = [((bgKey >> 10) & 31) << 3, ((bgKey >> 5) & 31) << 3, (bgKey & 31) << 3];
+    let far = 0, fg = [17, 17, 17];
+    for (let i = 0; i < d.length; i += 4) {
+      const dist = Math.abs(d[i] - bg[0]) + Math.abs(d[i + 1] - bg[1]) + Math.abs(d[i + 2] - bg[2]);
+      if (dist > far) { far = dist; fg = [d[i], d[i + 1], d[i + 2]]; }
+    }
+    return { bg: toHex(...bg.map((v) => Math.min(255, v + 4))), fg: toHex(...fg) };
+  } catch {
+    return fallback;
+  }
+}
+
+async function editExistingText(pageId, it, div) {
+  commitEditing();
+  const { bg, fg } = sampleColors(div, it);
+  pushUndo();
+  S.removals.push({ key: it.key, ...it.target });
+  // The editable copy appears immediately, exactly over the old text; the page with the
+  // old text removed is rendered in the background and swapped in when ready.
+  const t = {
+    id: newId("o"), page: pageId, type: "text", fromText: it.key,
+    x: it.x, y: it.baseline - it.size * FONTS[it.font].baseline,
+    str: it.str, size: Math.round(it.size * 10) / 10, font: it.font, bold: it.bold, italic: it.italic,
+    color: fg, w: it.w, h: it.size * LINE_HEIGHT,
+  };
+  S.objects.push(t);
+  renderObjects(pageId);
+  renderTextBoxes(pageId);
+
+  // While the page without the old text renders, blur just that spot so the old and the
+  // new text don't show as a double image. The editable text sits above it, sharp.
+  const z = S.zoom;
+  const blur = document.createElement("div");
+  blur.className = "pending-blur";
+  Object.assign(blur.style, {
+    left: `${(it.x - 3) * z}px`,
+    top: `${(it.baseline - it.size * 1.0) * z}px`,
+    width: `${(it.w + 6) * z}px`,
+    height: `${it.size * 1.35 * z}px`,
+  });
+  div.querySelector(".overlay").prepend(blur);
+  startEditing(t.id);
+
+  let removed = false;
+  try {
+    const idx = S.removals.findIndex((r) => r.key === it.key);
+    const counts = await applyRemovals();
+    removed = idx >= 0 && counts[idx] > 0;
+  } catch (e) {
+    console.error(e);
+  }
+  if (!removed && S.removals.some((r) => r.key === it.key)) {
+    // This run can't be cut out of the content stream: cover it tightly instead.
+    S.removals = S.removals.filter((r) => r.key !== it.key);
+    appliedKeys.delete(it.key);
+    const cover = {
+      id: newId("o"), page: pageId, type: "rect", cover: true, fromText: it.key,
+      x: it.x - 0.5, y: it.baseline - it.size * 0.8, w: it.w + 1, h: it.size * 1.02, color: bg,
+    };
+    S.objects.splice(S.objects.indexOf(t), 0, cover); // below the new text
+    // insert without re-rendering the text that is being typed in
+    objEl(t.id)?.before(makeObjEl(cover));
+    toast("Teks ini tidak bisa dihapus permanen, jadi ditutup dengan warna latar.", false, 4000);
+  }
+  blur.classList.add("done");
+  setTimeout(() => blur.remove(), 220);
+}
+
+// ---------------------------------------------------------------------------
+// Pointer interaction
+// ---------------------------------------------------------------------------
+function pagePoint(overlay, e) {
+  const r = overlay.getBoundingClientRect();
+  return [(e.clientX - r.left) / S.zoom, (e.clientY - r.top) / S.zoom];
+}
+
+function attachOverlay(overlay, pageId) {
+  overlay.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    const hitObj = e.target.closest(".obj");
+    const [px, py] = pagePoint(overlay, e);
+
+    if (hitObj && hitObj.dataset.id === S.editing) return; // caret placement inside edited text
+
+    if (S.tool === "place" && S.pending) {
+      e.preventDefault();
+      return placePending(pageId, px, py, e.shiftKey);
+    }
+
+    const handle = e.target.closest(".handle");
+    if (handle && hitObj) {
+      e.preventDefault();
+      return startResize(overlay, objById(hitObj.dataset.id), handle.dataset.dir, e);
+    }
+
+    if (hitObj && S.tool !== "draw") {
+      e.preventDefault();
+      const o = objById(hitObj.dataset.id);
+      const wasSelected = S.selected === o.id;
+      select(o.id);
+      return startMove(overlay, o, e, wasSelected);
+    }
+
+    commitEditing(false);
+    if (S.tool === "text") {
+      e.preventDefault();
+      pushUndo();
+      const st = S.style;
+      const t = {
+        id: newId("o"), page: pageId, type: "text",
+        x: px, y: py - st.size * 0.6,
+        str: "", size: st.size, font: st.font, bold: st.bold, italic: st.italic, color: st.color, w: 0, h: 0,
+      };
+      S.objects.push(t);
+      renderObjects(pageId);
+      startEditing(t.id);
+    } else if (S.tool === "rect") {
+      e.preventDefault();
+      drawRect(overlay, pageId, px, py, e);
+    } else if (S.tool === "draw") {
+      e.preventDefault();
+      drawInk(overlay, pageId, px, py, e);
+    } else {
+      select(null);
+    }
+  });
+
+  overlay.addEventListener("dblclick", (e) => {
+    const el = e.target.closest(".obj.text");
+    if (el && S.editing !== el.dataset.id) startEditing(el.dataset.id);
+  });
+}
+
+function dragLoop(onMove, onEnd) {
+  const move = (ev) => { ev.preventDefault(); onMove(ev); };
+  const up = (ev) => {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", up);
+    window.removeEventListener("pointercancel", up);
+    onEnd?.(ev);
+  };
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", up);
+  window.addEventListener("pointercancel", up);
+}
+
+// Snap guides: page centre lines and other objects' edges/centres.
+function snapTargets(o) {
+  const vp = viewportOf(entryOf(o.page));
+  const xs = [vp.width / 2], ys = [vp.height / 2];
+  for (const other of S.objects) {
+    if (other.page !== o.page || other.id === o.id) continue;
+    xs.push(other.x, other.x + other.w / 2, other.x + other.w);
+    ys.push(other.y, other.y + other.h / 2, other.y + other.h);
+  }
+  return { xs, ys };
+}
+function showGuides(overlay, gx, gy) {
+  overlay.querySelectorAll(".guide").forEach((g) => g.remove());
+  if (gx != null) overlay.insertAdjacentHTML("beforeend", `<div class="guide v" style="left:${gx * S.zoom}px"></div>`);
+  if (gy != null) overlay.insertAdjacentHTML("beforeend", `<div class="guide h" style="top:${gy * S.zoom}px"></div>`);
+}
+
+function startMove(overlay, o, e, wasSelected) {
+  const [sx, sy] = pagePoint(overlay, e);
+  const ox = o.x, oy = o.y;
+  const snaps = snapTargets(o);
+  const tol = 5 / S.zoom;
+  let moved = false;
+  dragLoop((ev) => {
+    const [x, y] = pagePoint(overlay, ev);
+    if (!moved && Math.hypot(x - sx, y - sy) < 3 / S.zoom) return;
+    if (!moved) {
+      pushUndo();
+      moved = true;
+      hideCtxbar();
+    }
+    let nx = ox + (x - sx), ny = oy + (y - sy);
+    let gx = null, gy = null;
+    if (!ev.altKey) {
+      for (const [off, list] of [[0, snaps.xs], [o.w / 2, snaps.xs], [o.w, snaps.xs]]) {
+        const hit = list.find((t) => Math.abs(nx + off - t) < tol);
+        if (hit != null) { nx = hit - off; gx = hit; break; }
+      }
+      for (const [off, list] of [[0, snaps.ys], [o.h / 2, snaps.ys], [o.h, snaps.ys]]) {
+        const hit = list.find((t) => Math.abs(ny + off - t) < tol);
+        if (hit != null) { ny = hit - off; gy = hit; break; }
+      }
+    }
+    o.x = nx;
+    o.y = ny;
+    showGuides(overlay, gx, gy);
+    const el = objEl(o.id);
+    el.classList.add("dragging");
+    el.style.left = `${o.x * S.zoom}px`;
+    el.style.top = `${o.y * S.zoom}px`;
+  }, (ev) => {
+    showGuides(overlay, null, null);
+    if (!moved) {
+      // Click on an already selected text: start typing.
+      if (wasSelected && o.type === "text") startEditing(o.id);
+      return;
+    }
+    // Dropped onto another page? Move the object there.
+    const target = document.elementsFromPoint(ev.clientX, ev.clientY).find((n) => n.classList?.contains("page"));
+    if (target && target.dataset.id !== o.page) {
+      const from = overlay.getBoundingClientRect();
+      const to = target.querySelector(".overlay").getBoundingClientRect();
+      o.x += (from.left - to.left) / S.zoom;
+      o.y += (from.top - to.top) / S.zoom;
+      const oldPage = o.page;
+      o.page = target.dataset.id;
+      renderObjects(oldPage);
+      renderObjects(o.page);
+    } else {
+      updateObj(o);
+    }
+    refreshUi();
+  });
+}
+
+function startResize(overlay, o, dir, e) {
+  pushUndo();
+  hideCtxbar();
+  const start = { x: o.x, y: o.y, w: o.w, h: o.h, size: o.size };
+  const ax = dir.includes("w") ? o.x + o.w : o.x;
+  const ay = dir.includes("n") ? o.y + o.h : o.y;
+  const aspect = o.w / o.h;
+  dragLoop((ev) => {
+    const [px, py] = pagePoint(overlay, ev);
+    let w = Math.max(8, Math.abs(px - ax));
+    let h = Math.max(8, Math.abs(py - ay));
+    const keep = o.type === "text" || ((o.type === "image" || o.type === "ink") && !ev.shiftKey);
+    if (keep) {
+      if (w / h > aspect) h = w / aspect;
+      else w = h * aspect;
+    }
+    if (o.type === "text") {
+      o.size = Math.max(4, Math.round(start.size * (w / start.w) * 10) / 10);
+      w = start.w * (o.size / start.size);
+      h = start.h * (o.size / start.size);
+    } else {
+      o.w = w;
+      o.h = h;
+    }
+    o.x = dir.includes("w") ? ax - w : ax;
+    o.y = dir.includes("n") ? ay - h : ay;
+    updateObj(o);
+  }, () => refreshUi());
+}
+
+function drawRect(overlay, pageId, x0, y0, e) {
+  const draft = document.createElement("div");
+  draft.className = "draft";
+  overlay.appendChild(draft);
+  let box = null;
+  dragLoop((ev) => {
+    const [x, y] = pagePoint(overlay, ev);
+    box = { x: Math.min(x0, x), y: Math.min(y0, y), w: Math.abs(x - x0), h: Math.abs(y - y0) };
+    Object.assign(draft.style, {
+      left: `${box.x * S.zoom}px`, top: `${box.y * S.zoom}px`,
+      width: `${box.w * S.zoom}px`, height: `${box.h * S.zoom}px`,
+    });
+  }, () => {
+    draft.remove();
+    if (!box || box.w < 3 || box.h < 3) return;
+    pushUndo();
+    const o = { id: newId("o"), page: pageId, type: "rect", ...box, color: S.style.rectColor };
+    S.objects.push(o);
+    renderObjects(pageId);
+    select(o.id);
+  });
+}
+
+function drawInk(overlay, pageId, x0, y0, e) {
+  const pts = [[x0, y0]];
+  const svgNS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(svgNS, "svg");
+  Object.assign(svg.style, { position: "absolute", inset: "0", width: "100%", height: "100%", pointerEvents: "none", overflow: "visible" });
+  const line = document.createElementNS(svgNS, "polyline");
+  for (const [k, v] of Object.entries({
+    fill: "none", stroke: S.style.inkColor, "stroke-width": S.style.inkWidth * S.zoom,
+    "stroke-linecap": "round", "stroke-linejoin": "round",
+  })) line.setAttribute(k, v);
+  svg.appendChild(line);
+  overlay.appendChild(svg);
+  const upd = () => line.setAttribute("points", pts.map(([x, y]) => `${x * S.zoom},${y * S.zoom}`).join(" "));
+  upd();
+  dragLoop((ev) => {
+    const evs = ev.getCoalescedEvents?.() || [ev];
+    for (const ce of evs) {
+      const p = pagePoint(overlay, ce);
+      const last = pts[pts.length - 1];
+      if (Math.hypot(p[0] - last[0], p[1] - last[1]) * S.zoom >= 1.2) pts.push(p);
+    }
+    upd();
+  }, () => {
+    svg.remove();
+    pushUndo();
+    const pad = S.style.inkWidth;
+    const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+    let minX = Math.min(...xs) - pad, minY = Math.min(...ys) - pad;
+    let maxX = Math.max(...xs) + pad, maxY = Math.max(...ys) + pad;
+    // Strokes drawn in quick succession merge into one object (e.g. a handwritten signature).
+    const prev = S.objects[S.objects.length - 1];
+    const merge = prev && prev.type === "ink" && prev.page === pageId && Date.now() - prev.t < 1500 &&
+      prev.color === S.style.inkColor && prev.width === S.style.inkWidth && prev.w === prev.w0 && prev.h === prev.h0;
+    if (merge) {
+      S.undo.pop();
+      const strokes = prev.strokes.map((st) => st.map(([x, y]) => [x + prev.x, y + prev.y]));
+      strokes.push(pts);
+      minX = Math.min(minX, prev.x); minY = Math.min(minY, prev.y);
+      maxX = Math.max(maxX, prev.x + prev.w); maxY = Math.max(maxY, prev.y + prev.h);
+      Object.assign(prev, inkBox(strokes, minX, minY, maxX, maxY), { t: Date.now() });
+    } else {
+      S.objects.push({
+        id: newId("o"), page: pageId, type: "ink", color: S.style.inkColor, width: S.style.inkWidth, t: Date.now(),
+        ...inkBox([pts], minX, minY, maxX, maxY),
+      });
+    }
+    renderObjects(pageId);
+    setDirty(true);
+  });
+}
+
+function inkBox(absStrokes, minX, minY, maxX, maxY) {
+  const w = Math.max(1, maxX - minX), h = Math.max(1, maxY - minY);
+  return {
+    x: minX, y: minY, w, h, w0: w, h0: h,
+    strokes: absStrokes.map((st) => st.map(([x, y]) => [+(x - minX).toFixed(2), +(y - minY).toFixed(2)])),
+  };
+}
+
+const placeWidth = (entry) => Math.min(170, viewportOf(entry).width * 0.35);
+
+function placePending(pageId, px, py, keepGoing = false) {
+  const { img, w, h } = S.pending;
+  pushUndo();
+  const width = placeWidth(entryOf(pageId));
+  const height = (width * h) / w;
+  const o = { id: newId("o"), page: pageId, type: "image", img, x: px - width / 2, y: py - height / 2, w: width, h: height };
+  S.objects.push(o);
+  renderObjects(pageId);
+  if (keepGoing) return toast("Ditempatkan. Klik lagi untuk menempel di tempat lain.");
+  setTool("select");
+  select(o.id);
+  toast("Tanda tangan ditempatkan. Seret untuk memindah, tarik sudut untuk ubah ukuran.", false, 3500);
+}
+
+const PLACE_HELP = `
+  <span class="pl-item"><kbd>Klik</kbd>Tempatkan</span>
+  <span class="pl-sep"></span>
+  <span class="pl-item"><kbd>Shift</kbd><b>+</b><kbd>Klik</kbd>Tempel berkali-kali</span>
+  <span class="pl-sep"></span>
+  <span class="pl-item"><kbd>Esc</kbd>Batal</span>`;
+const PLACE_OFFPAGE = `<span class="pl-item">Arahkan ke halaman PDF</span>`;
+
+/** After "Tempatkan": a preview of the signature follows the cursor until the user clicks a page. */
+function startPlacement(dataUrl, w, h) {
+  const img = newId("img");
+  S.images[img] = dataUrl;
+  setTool("place");
+  S.pending = { img, w, h };
+  const ghost = $("#place-ghost");
+  ghost.querySelector("img").src = dataUrl;
+  ghost.classList.add("hidden");
+  refreshUi();
+}
+
+function movePlacementGhost(e) {
+  const ghost = $("#place-ghost");
+  if (S.tool !== "place" || !S.pending) return ghost.classList.add("hidden");
+  const pageDiv = e.target.closest?.(".page");
+  const entry = pageDiv && entryOf(pageDiv.dataset.id);
+  const overViewer = e.target.closest?.("#viewer");
+  if (!overViewer || e.target.closest("#ctxbar")) return ghost.classList.add("hidden");
+  ghost.classList.remove("hidden");
+  ghost.classList.toggle("off-page", !entry);
+  const img = ghost.querySelector("img");
+  const width = (entry ? placeWidth(entry) : 150) * S.zoom;
+  const height = (width * S.pending.h) / S.pending.w;
+  img.style.width = `${width}px`;
+  img.style.height = `${height}px`;
+  const label = ghost.querySelector(".place-label");
+  label.style.top = `${height / 2 + 12}px`;
+  const html = entry ? PLACE_HELP : PLACE_OFFPAGE;
+  if (label.innerHTML !== html) label.innerHTML = html;
+  ghost.style.transform = `translate(${e.clientX}px, ${e.clientY}px)`;
+}
+
+// ---------------------------------------------------------------------------
+// Object commands
+// ---------------------------------------------------------------------------
+function deleteSelected() {
+  const o = S.selected && objById(S.selected);
+  if (!o) return;
+  S.editing = null;
+  pushUndo();
+  S.objects = S.objects.filter((x) => x !== o);
+  S.selected = null;
+  renderObjects(o.page);
+  renderTextBoxes(o.page);
+  refreshUi();
+}
+
+function duplicate(o, dx = 12, dy = 12) {
+  pushUndo();
+  const c = { ...structuredClone(o), id: newId("o"), x: o.x + dx, y: o.y + dy };
+  delete c.fromText;
+  S.objects.push(c);
+  renderObjects(c.page);
+  select(c.id);
+}
+
+function bringFront(o) {
+  pushUndo();
+  S.objects = S.objects.filter((x) => x !== o).concat(o);
+  renderObjects(o.page);
+}
+
+function applyProp(fn) {
+  const o = S.selected && objById(S.selected);
+  if (!o) return;
+  pushUndo();
+  const wasEditing = S.editing === o.id;
+  if (wasEditing) commitEditing();
+  fn(o);
+  updateObj(o);
+  if (wasEditing) startEditing(o.id);
+  refreshUi();
+}
+
+// ---------------------------------------------------------------------------
+// Tools, context bar, hints
+// ---------------------------------------------------------------------------
+const HINTS = {
+  select: "Klik objek untuk memilih, seret untuk memindah (bisa antar halaman). Tahan Alt untuk menonaktifkan snap.",
+  text: "Klik di halaman untuk mengetik. Klik ganda teks untuk mengedit.",
+  edittext: "Klik teks bertanda biru. Teks lama dihapus dari file, lalu bisa kamu ketik ulang.",
+  draw: "Coret bebas. Coretan yang berurutan digabung jadi satu objek.",
+  rect: "Seret untuk menutup area. Saat disimpan, teks & gambar di bawahnya dihapus permanen dari file.",
+  place: "Klik di halaman untuk menempatkan tanda tangan. Esc untuk batal.",
+};
+
+function setTool(tool) {
+  commitEditing(false);
+  if (tool !== "select" && S.selected) select(null);
+  S.tool = tool;
+  if (tool !== "place") {
+    S.pending = null;
+    $("#place-ghost").classList.add("hidden");
+  }
+  $$("#tools [data-tool]").forEach((b) => b.classList.toggle("active", b.dataset.tool === tool));
+  $$(".overlay").forEach((ov) => (ov.className = `overlay tool-${tool}`));
+  S.pages.forEach((p) => renderTextBoxes(p.id));
+  refreshUi();
+}
+
+function refreshUi() {
+  $("#status-hint").textContent = S.pdf ? HINTS[S.tool] || "" : "";
+  setDirty(S.dirty);
+  buildCtxbar();
+}
+
+function swatchesHtml(current, name) {
+  const cur = (current || "").toLowerCase();
+  return `<div class="swatches" data-swatch="${name}">${COLORS.map((c) =>
+    `<button data-color="${c}" class="${c === cur ? "active" : ""}" style="--c:${c}" data-tip="${c}"></button>`).join("")}
+    <button class="custom ${COLORS.includes(cur) ? "" : "active"}" data-tip="Warna lain"><input type="color" value="${cur.length === 7 ? cur : "#000000"}"/></button></div>`;
+}
+
+function buildCtxbar() {
+  const bar = $("#ctxbar");
+  const o = S.selected && objById(S.selected);
+  const kind = o ? o.type : { text: "text", draw: "ink", rect: "rect", place: "place" }[S.tool];
+  if (!S.pdf || !kind) return hideCtxbar();
+  if (kind === "place") {
+    if (!S.pending) return hideCtxbar();
+    bar.innerHTML = `<div class="place-msg"><img src="${S.images[S.pending.img]}" alt=""/>Klik di halaman untuk menempatkan tanda tangan</div>
+      <button data-act="cancel-place" class="ghost">Batal</button>`;
+    bar.classList.remove("hidden");
+    bar.dataset.mode = "tool";
+    return positionCtxbar();
+  }
+  const src = o || { ...S.style, color: kind === "ink" ? S.style.inkColor : kind === "rect" ? S.style.rectColor : S.style.color, width: S.style.inkWidth };
+  let html = "";
+  if (kind === "text") {
+    html += `<select data-k="font">${Object.keys(FONTS).map((f) =>
+      `<option value="${f}" ${src.font === f ? "selected" : ""}>${{ Helvetica: "Sans", Times: "Serif", Courier: "Mono" }[f]}</option>`).join("")}</select>
+      <button data-act="size-" data-tip="Perkecil huruf">${ICONS.minus}</button>
+      <input type="number" data-k="size" min="4" max="200" step="0.5" value="${src.size}"/>
+      <button data-act="size+" data-tip="Perbesar huruf">${ICONS.plus}</button>
+      <span class="ctx-sep"></span>
+      <button data-act="bold" class="${src.bold ? "on" : ""}" data-tip="Tebal">${ICONS.bold}</button>
+      <button data-act="italic" class="${src.italic ? "on" : ""}" data-tip="Miring">${ICONS.italic}</button>
+      <span class="ctx-sep"></span>${swatchesHtml(src.color, "color")}`;
+  } else if (kind === "ink") {
+    html += `${swatchesHtml(src.color, "color")}<span class="ctx-sep"></span>
+      <span class="label">Tebal</span><input type="range" data-k="width" min="0.5" max="12" step="0.5" value="${src.width}"/>`;
+  } else if (kind === "rect") {
+    html += `<span class="label">Warna</span>${swatchesHtml(src.color, "color")}`;
+  } else if (kind === "image") {
+    html += `<span class="label">Tanda tangan / gambar</span>`;
+  }
+  if (o) {
+    html += `<span class="ctx-sep"></span>
+      <button data-act="front" data-tip="Bawa ke depan">${ICONS.front}</button>
+      <button data-act="dup" data-tip="Duplikat · Ctrl+D">${ICONS.copy}</button>
+      <button data-act="del" class="danger" data-tip="Hapus · Delete">${ICONS.trash}</button>`;
+  }
+  bar.innerHTML = html;
+  bar.classList.remove("hidden");
+  bar.dataset.mode = o ? "object" : "tool";
+  positionCtxbar();
+}
+
+function hideCtxbar() { $("#ctxbar").classList.add("hidden"); }
+
+function positionCtxbar() {
+  const bar = $("#ctxbar");
+  if (bar.classList.contains("hidden")) return;
+  const viewer = $("#viewer").getBoundingClientRect();
+  const bw = bar.offsetWidth, bh = bar.offsetHeight;
+  let left, top;
+  const el = S.selected && objEl(S.selected);
+  if (bar.dataset.mode === "object" && el) {
+    const r = el.getBoundingClientRect();
+    left = r.left + r.width / 2 - bw / 2;
+    top = r.top - bh - 14;
+    if (top < viewer.top + 8) top = r.bottom + 14;
+  } else {
+    left = viewer.left + viewer.width / 2 - bw / 2;
+    top = viewer.top + 12;
+  }
+  left = Math.max(viewer.left + 8, Math.min(left, viewer.right - bw - 8));
+  top = Math.max(viewer.top + 8, Math.min(top, viewer.bottom - bh - 8));
+  Object.assign(bar.style, { position: "fixed", left: `${left}px`, top: `${top}px` });
+}
+
+function setStyleOrObj(key, value) {
+  const o = S.selected && objById(S.selected);
+  const styleKey = (kind) => (key === "color" ? { ink: "inkColor", rect: "rectColor", text: "color" }[kind] : key === "width" ? "inkWidth" : key);
+  const kind = o ? o.type : { text: "text", draw: "ink", rect: "rect" }[S.tool];
+  if (kind && kind !== "image") S.style[styleKey(kind)] = value;
+  if (o) applyProp((x) => (x[key] = value));
+  else buildCtxbar();
+}
+
+function bindCtxbar() {
+  const bar = $("#ctxbar");
+  // keep text focus while clicking buttons
+  bar.addEventListener("mousedown", (e) => { if (e.target.closest("button") && !e.target.matches("input")) e.preventDefault(); });
+  bar.addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b || b.classList.contains("custom")) return;
+    const o = S.selected && objById(S.selected);
+    if (b.dataset.color) return setStyleOrObj("color", b.dataset.color);
+    const src = o || S.style;
+    switch (b.dataset.act) {
+      case "size-": return setStyleOrObj("size", Math.max(4, Math.round((src.size - 1) * 2) / 2));
+      case "size+": return setStyleOrObj("size", Math.min(200, Math.round((src.size + 1) * 2) / 2));
+      case "bold": return setStyleOrObj("bold", !src.bold);
+      case "italic": return setStyleOrObj("italic", !src.italic);
+      case "front": return o && bringFront(o);
+      case "dup": return o && duplicate(o);
+      case "del": return deleteSelected();
+      case "cancel-place": return setTool("select");
+    }
+  });
+  bar.addEventListener("change", (e) => {
+    const k = e.target.dataset.k;
+    if (k === "font") setStyleOrObj("font", e.target.value);
+    else if (k === "size") setStyleOrObj("size", Math.min(200, Math.max(4, parseFloat(e.target.value) || 12)));
+    else if (k === "width") setStyleOrObj("width", parseFloat(e.target.value));
+    else if (e.target.type === "color") setStyleOrObj("color", e.target.value);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Zoom
+// ---------------------------------------------------------------------------
+function fitZoom() {
+  if (!S.pdfPages.length) return 1;
+  const maxW = Math.max(...S.pages.map((p) => viewportOf(p).width));
+  const avail = $("#viewer").clientWidth - 64;
+  return Math.max(0.25, Math.min(1.75, Math.floor((avail / maxW) * 20) / 20));
+}
+
+function updateZoomUi() {
+  $("#zoom-label").textContent = `${Math.round(S.zoom * 100)}%`;
+  $("#zoom-range").value = Math.round(S.zoom * 100);
+}
+
+function setZoom(z, anchor) {
+  if (!S.pdf) return;
+  commitEditing();
+  const viewer = $("#viewer");
+  const old = S.zoom;
+  S.zoom = Math.min(3, Math.max(0.25, Math.round(z * 100) / 100));
+  if (S.zoom === old) return;
+  const ax = anchor?.x ?? viewer.clientWidth / 2, ay = anchor?.y ?? viewer.clientHeight / 2;
+  const cx = (viewer.scrollLeft + ax) / old, cy = (viewer.scrollTop + ay) / old;
+  updateZoomUi();
+  buildPages();
+  viewer.scrollLeft = cx * S.zoom - ax;
+  viewer.scrollTop = cy * S.zoom - ay;
+}
+
+// ---------------------------------------------------------------------------
+// Save
+// ---------------------------------------------------------------------------
+/** Save the document, or with `pageIds` only those pages (extract) as a new PDF. */
+async function savePdf({ pageIds = null } = {}) {
+  if (!S.pdf) return;
+  commitEditing();
+  await removalQueue;
+  const base = S.path ? S.path.replace(/\.pdf$/i, "") : "dokumen";
+  let suffix = "edited";
+  if (pageIds) {
+    const nums = S.pages.map((p, i) => (pageIds.includes(p.id) ? i + 1 : null)).filter(Boolean);
+    suffix = `halaman-${compactRanges(nums)}`;
+  }
+  const target = await saveDialog({ defaultPath: `${base}-${suffix}.pdf`, filters: [{ name: "PDF", extensions: ["pdf"] }] });
+  if (!target) return;
+  const path = /\.pdf$/i.test(target) ? target : `${target}.pdf`;
+  if (S.path && path === S.path && !(await ask("Timpa file asli? File asli akan diganti.", { title: "DocsEditor", kind: "warning" }))) return;
+  const btn = $("#btn-save");
+  btn.disabled = true;
+  try {
+    toast("Menyimpan…", false, 20000);
+    // 1. Permanently remove what is under "Tutup Area" boxes and the edited text runs.
+    const targets = S.removals.map(({ key, ...t }) => t);
+    const coverStart = targets.length;
+    const view = pageIds ? { ...S, pages: S.pages.filter((p) => pageIds.includes(p.id)) } : S;
+    for (const o of S.objects) {
+      if (o.type !== "rect") continue;
+      const entry = view.pages.find((p) => p.id === o.page);
+      if (!entry) continue;
+      targets.push({ page: entry.src, ...rectToUserSpace(S, entry, o), images: true, color: hexToBytes(o.color) });
+    }
+    let source = S.bytes;
+    let report = null;
+    if (targets.length) ({ bytes: source, report } = await redactPdf(S.bytes, targets));
+    // 2. Apply pages, text, signatures and drawings.
+    const { bytes, replacedChars } = await buildPdf(view, source, loadFallbackFonts);
+    // 3. Rust drops deleted pages for good and writes the file.
+    await invoke("write_file", bytes, { headers: { "x-path": encodeURIComponent(path) } });
+    if (!pageIds) setDirty(false);
+    const notes = [];
+    if (replacedChars) notes.push("beberapa karakter (mis. emoji atau aksara Asia) belum didukung dan diganti '?'");
+    if (report && (report.images_unsupported || report.forms_skipped)) {
+      notes.push(`${report.images_unsupported + report.forms_skipped} gambar/objek di bawah Tutup Area formatnya tidak bisa dihapus otomatis, jadi hanya tertutup kotak`);
+    }
+    const removedUnderBoxes = report ? report.glyphs.slice(coverStart).reduce((a, b) => a + b, 0) : 0;
+    const info = removedUnderBoxes || report?.images_redacted
+      ? ` · ${removedUnderBoxes} huruf & ${report.images_redacted} gambar di bawah Tutup Area dihapus permanen`
+      : "";
+    if (notes.length) {
+      await ask(`File tersimpan${info}.\n\nPerhatian: ${notes.join("; ")}.`, { title: "DocsEditor", kind: "warning" });
+    } else {
+      toast(`Tersimpan: ${path.split("/").pop()}${info}`, false, 4500);
+    }
+  } catch (e) {
+    console.error(e);
+    const msg = String(e?.message || e);
+    toast(/encrypt/i.test(msg) ? "PDF ini terenkripsi, belum bisa disimpan ulang." : `Gagal menyimpan: ${msg}`, true, 6000);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Tooltips
+// ---------------------------------------------------------------------------
+function bindTooltips() {
+  const tip = $("#tip");
+  let timer;
+  document.addEventListener("mouseover", (e) => {
+    const t = e.target.closest("[data-tip]");
+    clearTimeout(timer);
+    tip.classList.remove("show");
+    if (!t || t.closest("dialog")) return; // the modal sits above the tooltip layer
+    timer = setTimeout(() => {
+      tip.textContent = t.dataset.tip;
+      const r = t.getBoundingClientRect();
+      tip.style.left = "0px";
+      tip.classList.add("show");
+      const w = tip.offsetWidth;
+      tip.style.left = `${Math.max(6, Math.min(window.innerWidth - w - 6, r.left + r.width / 2 - w / 2))}px`;
+      tip.style.top = `${r.bottom + 8 + 26 > window.innerHeight ? r.top - 32 : r.bottom + 8}px`;
+    }, 450);
+  });
+  document.addEventListener("pointerdown", () => { clearTimeout(timer); tip.classList.remove("show"); });
+}
+
+// ---------------------------------------------------------------------------
+// Wiring
+// ---------------------------------------------------------------------------
+hydrateIcons();
+$("#pw-toggle").addEventListener("click", () => {
+  const i = $("#pw-input");
+  i.type = i.type === "password" ? "text" : "password";
+  i.focus();
+});
+$("#pw-cancel").addEventListener("click", () => $("#pw-dialog").close());
+bindTooltips();
+bindCtxbar();
+
+const signature = setupSignatureDialog(startPlacement);
+window.addEventListener("pointermove", movePlacementGhost);
+document.addEventListener("mouseleave", () => $("#place-ghost").classList.add("hidden"));
+
+async function pickFile() {
+  const picked = await openDialog({ multiple: true, filters: [{ name: "PDF", extensions: ["pdf", "PDF"] }] });
+  const paths = Array.isArray(picked) ? picked : picked ? [picked] : [];
+  if (paths.length) openPaths(paths);
+}
+
+/** Small choice dialog. Resolves to the chosen option id, or null. */
+function choose({ title, message, options }) {
+  const dlg = $("#choice-dialog");
+  $("#choice-title").textContent = title;
+  $("#choice-msg").textContent = message || "";
+  const box = $("#choice-options");
+  box.innerHTML = "";
+  return new Promise((resolve) => {
+    let result = null;
+    for (const o of options) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "choice";
+      b.innerHTML = `${ICONS[o.icon] || ""}<div><b>${o.label}</b><span>${o.hint || ""}</span></div>`;
+      b.addEventListener("click", () => { result = o.id; dlg.close(); });
+      box.appendChild(b);
+    }
+    dlg.querySelector("[data-close]").onclick = () => dlg.close();
+    dlg.addEventListener("close", () => resolve(result), { once: true });
+    dlg.showModal();
+    box.querySelector("button")?.focus();
+  });
+}
+
+function compactRanges(nums) {
+  const out = [];
+  for (let i = 0; i < nums.length; i++) {
+    let j = i;
+    while (j + 1 < nums.length && nums[j + 1] === nums[j] + 1) j++;
+    out.push(j > i ? `${nums[i]}-${nums[j]}` : `${nums[i]}`);
+    i = j;
+  }
+  return out.join("_");
+}
+
+// Sidebar page tools
+$("#btn-add-page").addEventListener("click", (e) => {
+  e.stopPropagation();
+  $("#add-menu").classList.toggle("hidden");
+});
+$("#add-menu").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-add]");
+  if (!b) return;
+  $("#add-menu").classList.add("hidden");
+  if (b.dataset.add === "blank") insertBlank();
+  else pickFilesToInsert();
+});
+document.addEventListener("pointerdown", (e) => {
+  if (!e.target.closest(".add-wrap")) $("#add-menu").classList.add("hidden");
+  if (!e.target.closest("#sidebar")) S.sidebarActive = false;
+});
+$("#sel-bar").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-bulk]");
+  if (b) bulkAction(b.dataset.bulk);
+});
+$("#btn-open").addEventListener("click", pickFile);
+$("#btn-open-empty").addEventListener("click", pickFile);
+$("#btn-save").addEventListener("click", savePdf);
+$("#btn-undo").addEventListener("click", undo);
+$("#btn-redo").addEventListener("click", redo);
+$("#btn-zoom-in").addEventListener("click", () => setZoom(S.zoom + 0.1));
+$("#btn-zoom-out").addEventListener("click", () => setZoom(S.zoom - 0.1));
+$("#btn-fit").addEventListener("click", () => setZoom(fitZoom()));
+$("#zoom-range").addEventListener("input", (e) => {
+  $("#zoom-label").textContent = `${e.target.value}%`;
+});
+$("#zoom-range").addEventListener("change", (e) => setZoom(e.target.value / 100));
+$$("#tools [data-tool]").forEach((b) => b.addEventListener("click", () => setTool(b.dataset.tool)));
+$("#btn-sign").addEventListener("click", () => {
+  if (!S.pdf) return;
+  commitEditing();
+  signature.open();
+});
+
+$("#viewer").addEventListener("scroll", () => requestAnimationFrame(() => { updateCurrentPage(); positionCtxbar(); }));
+window.addEventListener("resize", () => positionCtxbar());
+$("#viewer").addEventListener("wheel", (e) => {
+  if (!e.ctrlKey) return;
+  e.preventDefault();
+  const r = $("#viewer").getBoundingClientRect();
+  setZoom(S.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1), { x: e.clientX - r.left, y: e.clientY - r.top });
+}, { passive: false });
+
+window.addEventListener("keydown", (e) => {
+  const inField = e.target.matches("input, select, textarea") || e.target.isContentEditable;
+  const mod = e.ctrlKey || e.metaKey;
+  const k = e.key.toLowerCase();
+  if (mod && k === "s") { e.preventDefault(); return savePdf(); }
+  if (mod && k === "o") { e.preventDefault(); return pickFile(); }
+  if (mod && (k === "=" || k === "+")) { e.preventDefault(); return setZoom(S.zoom + 0.1); }
+  if (mod && k === "-") { e.preventDefault(); return setZoom(S.zoom - 0.1); }
+  if (mod && k === "0") { e.preventDefault(); return setZoom(fitZoom()); }
+  if (e.key === "Escape") {
+    if ($("#sign-dialog").open) return;
+    if (S.editing) commitEditing();
+    else if (S.selected) select(null);
+    else if (S.selPages.size) clearPageSelection();
+    else if (S.tool !== "select") setTool("select");
+    return;
+  }
+  if (inField || !S.pdf || $("#sign-dialog").open) return;
+  const o = S.selected && objById(S.selected);
+  if (mod && k === "z") { e.preventDefault(); return e.shiftKey ? redo() : undo(); }
+  if (mod && k === "y") { e.preventDefault(); return redo(); }
+  if (mod && k === "d" && o) { e.preventDefault(); return duplicate(o); }
+  if (mod && k === "c" && o) { S.clipboard = structuredClone(o); return toast("Disalin"); }
+  if (mod && k === "v" && S.clipboard) {
+    e.preventDefault();
+    const target = entryOf(S.clipboard.page) ? S.clipboard : { ...S.clipboard, page: S.pages[0].id };
+    return duplicate(target, 16, 16);
+  }
+  if (e.key === "Delete" || e.key === "Backspace") {
+    e.preventDefault();
+    if (S.sidebarActive && S.selPages.size && !o) return bulkAction("del");
+    return deleteSelected();
+  }
+  if (e.key === "Enter" && o?.type === "text") { e.preventDefault(); return startEditing(o.id); }
+  const step = e.shiftKey ? 10 : 1;
+  const dirs = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
+  if (o && dirs[e.key]) {
+    e.preventDefault();
+    if (!e.repeat) pushUndo();
+    o.x += dirs[e.key][0];
+    o.y += dirs[e.key][1];
+    return updateObj(o);
+  }
+  if (mod) return;
+  // 1–6 follow the order of the toolbar
+  const tools = { 1: "select", 2: "text", 3: "edittext", 4: "draw", 5: "rect" };
+  if (tools[e.key]) { e.preventDefault(); return setTool(tools[e.key]); }
+  if (e.key === "6") { e.preventDefault(); return signature.open(); }
+});
+
+// Drag & drop a PDF from the file manager (Tauri gives real local paths).
+// Dropping on the sidebar inserts at that spot; dropping on the page area asks what to do.
+let dropLine = null;
+function dropTarget(pos) {
+  if (!pos) return { overSidebar: false };
+  const x = pos.x / window.devicePixelRatio, y = pos.y / window.devicePixelRatio;
+  const el = document.elementFromPoint(x, y);
+  const overSidebar = !!el?.closest("#sidebar") && S.pdf;
+  return { overSidebar, idx: overSidebar ? thumbIndexAt(y) : S.pages.length };
+}
+getCurrentWebview().onDragDropEvent(async (ev) => {
+  const t = ev.payload.type;
+  const target = dropTarget(ev.payload.position);
+  const hovering = t === "enter" || t === "over";
+  document.body.classList.toggle("dragover", hovering && !target.overSidebar);
+  document.body.classList.toggle("dragover-side", hovering && target.overSidebar);
+  if (hovering && target.overSidebar && S.pages.length) {
+    if (!dropLine) {
+      dropLine = document.createElement("div");
+      dropLine.className = "drop-line";
+      $("#thumbs").appendChild(dropLine);
+    }
+    placeDropLine(dropLine, target.idx);
+  } else {
+    dropLine?.remove();
+    dropLine = null;
+  }
+  if (t !== "drop") return;
+  const pdfs = ev.payload.paths.filter((p) => /\.pdf$/i.test(p));
+  if (!pdfs.length) return toast("Hanya file PDF yang bisa dibuka.", true);
+  if (!S.pdf) return openPaths(pdfs);
+  if (target.overSidebar) return insertFiles(pdfs, target.idx);
+  const names = pdfs.length === 1 ? pdfs[0].split("/").pop() : `${pdfs.length} file PDF`;
+  const choice = await choose({
+    title: `Tambahkan ${names}?`,
+    message: "Pilih apa yang ingin dilakukan dengan file ini.",
+    options: [
+      { id: "merge", icon: "merge", label: "Gabungkan ke dokumen ini", hint: "Halamannya ditambahkan di akhir dokumen" },
+      { id: "open", icon: "open", label: "Buka sebagai dokumen baru", hint: "Dokumen yang sedang terbuka ditutup" },
+    ],
+  });
+  if (choice === "merge") insertFiles(pdfs, S.pages.length);
+  else if (choice === "open") openPaths(pdfs);
+});
+
+getCurrentWindow().onCloseRequested(async (ev) => {
+  if (!S.dirty) return;
+  const ok = await ask("Perubahan belum disimpan. Tutup tanpa menyimpan?", { title: "DocsEditor", kind: "warning" });
+  if (!ok) ev.preventDefault();
+});
+
+window.addEventListener("contextmenu", (e) => { if (!e.target.isContentEditable) e.preventDefault(); });
+window.addEventListener("dragover", (e) => e.preventDefault());
+window.addEventListener("drop", (e) => e.preventDefault());
+
+refreshUi();
+
+// "Open with DocsEditor" from the file manager passes the PDF path as an argument.
+invoke("initial_files").then((files) => files.length && openPaths(files)).catch(() => {});

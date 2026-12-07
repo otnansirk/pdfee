@@ -1,0 +1,146 @@
+// Applies the editor's changes to the PDF with pdf-lib, fully in memory.
+// The document is edited in place (not copied page by page), so bookmarks, links and
+// form fields survive. Deleted pages are dropped for good by the Rust finalize step.
+import { PDFDocument, rgb, degrees, LineCapStyle } from "pdf-lib";
+import fontkit from "@pdf-lib/fontkit";
+import { FONTS, LINE_HEIGHT, styleKey } from "./fonts.js";
+
+function hexToRgb(hex) {
+  const n = parseInt(hex.replace("#", ""), 16);
+  return rgb(((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255);
+}
+
+export function hexToBytes(hex) {
+  const n = parseInt(hex.replace("#", ""), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function dataUrlToBytes(dataUrl) {
+  const bin = atob(dataUrl.slice(dataUrl.indexOf(",") + 1));
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+/** A rectangle in editor coordinates → PDF user space of its source page. */
+export function rectToUserSpace(S, entry, o) {
+  const pdfPage = S.pdfPages[entry.src];
+  const vp = pdfPage.getViewport({ scale: 1, rotation: (pdfPage.rotate + entry.rot) % 360 });
+  const [ax, ay] = vp.convertToPdfPoint(o.x, o.y);
+  const [bx, by] = vp.convertToPdfPoint(o.x + o.w, o.y + o.h);
+  return { x0: Math.min(ax, bx), y0: Math.min(ay, by), x1: Math.max(ax, bx), y1: Math.max(ay, by) };
+}
+
+/**
+ * @param {object} S app state (pages, objects, images, pdfPages)
+ * @param {Uint8Array} bytes the (already redacted) source PDF
+ * @param {() => Promise<{regular: Uint8Array, bold: Uint8Array}>} loadFallback bundled Unicode font
+ *        (DejaVu Sans), loaded only when a text uses characters the standard PDF fonts lack
+ * @returns {Promise<{bytes: Uint8Array, replacedChars: boolean}>}
+ */
+export async function buildPdf(S, bytes, loadFallback) {
+  const doc = await PDFDocument.load(bytes, { updateMetadata: false });
+  doc.registerFontkit(fontkit);
+  doc.setProducer("DocsEditor");
+  doc.setModificationDate(new Date());
+
+  // Re-order / delete pages in place.
+  const original = doc.getPages();
+  for (let i = original.length - 1; i >= 0; i--) doc.removePage(i);
+  for (const entry of S.pages) doc.addPage(original[entry.src]);
+
+  const fontCache = new Map();
+  const imgCache = new Map();
+  let replacedChars = false;
+
+  const getFont = async (t) => {
+    const name = FONTS[t.font].std[styleKey(t)];
+    if (!fontCache.has(name)) {
+      const f = await doc.embedFont(name);
+      fontCache.set(name, { f, charset: new Set(f.getCharacterSet()) });
+    }
+    return fontCache.get(name);
+  };
+  // Unicode fallback (✓ ✗ • → Greek, Cyrillic, …), embedded as a subset only when needed.
+  let fallbackFiles = null;
+  const getFallback = async (bold) => {
+    const key = bold ? "fb-bold" : "fb";
+    if (!fontCache.has(key)) {
+      fallbackFiles ??= await loadFallback();
+      const f = await doc.embedFont(bold ? fallbackFiles.bold : fallbackFiles.regular, { subset: true });
+      fontCache.set(key, { f, charset: new Set(f.getCharacterSet()) });
+    }
+    return fontCache.get(key);
+  };
+
+  for (const entry of S.pages) {
+    const page = original[entry.src];
+    const pdfPage = S.pdfPages[entry.src];
+    const rotation = (pdfPage.rotate + entry.rot) % 360;
+    page.setRotation(degrees(rotation));
+
+    // Same viewport as the editor at zoom 1: handles page rotation and MediaBox offsets.
+    const vp = pdfPage.getViewport({ scale: 1, rotation });
+    const toPdf = (x, y) => vp.convertToPdfPoint(x, y);
+    const rot = degrees(rotation);
+
+    for (const o of S.objects.filter((o) => o.page === entry.id)) {
+      if (o.type === "rect") {
+        const [x, y] = toPdf(o.x, o.y + o.h);
+        page.drawRectangle({ x, y, width: o.w, height: o.h, color: hexToRgb(o.color), rotate: rot });
+      } else if (o.type === "image") {
+        let img = imgCache.get(o.img);
+        if (!img) {
+          img = await doc.embedPng(dataUrlToBytes(S.images[o.img]));
+          imgCache.set(o.img, img);
+        }
+        const [x, y] = toPdf(o.x, o.y + o.h);
+        page.drawImage(img, { x, y, width: o.w, height: o.h, rotate: rot });
+      } else if (o.type === "ink") {
+        const sx = o.w / o.w0, sy = o.h / o.h0;
+        const color = hexToRgb(o.color);
+        const thickness = o.width * Math.min(sx, sy) || o.width;
+        for (const stroke of o.strokes) {
+          const pts = stroke.map(([px, py]) => toPdf(o.x + px * sx, o.y + py * sy));
+          if (pts.length === 1) pts.push([pts[0][0] + 0.01, pts[0][1]]);
+          for (let k = 1; k < pts.length; k++) {
+            page.drawLine({
+              start: { x: pts[k - 1][0], y: pts[k - 1][1] },
+              end: { x: pts[k][0], y: pts[k][1] },
+              thickness, color, lineCap: LineCapStyle.Round,
+            });
+          }
+        }
+      } else if (o.type === "text") {
+        const std = await getFont(o);
+        const lines = o.str.split("\n");
+        for (let li = 0; li < lines.length; li++) {
+          // Split the line into runs: standard font (Latin) and the Unicode fallback.
+          const runs = [];
+          for (const ch of lines[li]) {
+            const cp = ch.codePointAt(0);
+            let font = std;
+            let c = ch;
+            if (!std.charset.has(cp)) {
+              const fb = await getFallback(o.bold);
+              if (fb.charset.has(cp)) font = fb;
+              else { c = "?"; replacedChars = true; }
+            }
+            const last = runs[runs.length - 1];
+            if (last && last.font === font) last.text += c;
+            else runs.push({ font, text: c });
+          }
+          const by = o.y + o.size * (LINE_HEIGHT * li + FONTS[o.font].baseline);
+          let dx = 0;
+          for (const run of runs) {
+            const [x, y] = toPdf(o.x + dx, by);
+            page.drawText(run.text, { x, y, size: o.size, font: run.font.f, color: hexToRgb(o.color), rotate: rot });
+            dx += run.font.f.widthOfTextAtSize(run.text, o.size);
+          }
+        }
+      }
+    }
+  }
+
+  return { bytes: await doc.save(), replacedChars };
+}
