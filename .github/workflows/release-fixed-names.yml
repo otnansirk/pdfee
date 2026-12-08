@@ -1,0 +1,44 @@
+# Gives the installers of a published release fixed names, so the website's download buttons
+# never need changing:
+#   https://github.com/otnansirk/pdfee/releases/latest/download/PDFee-Windows-Setup.exe
+# Runs by itself when a release is published; for an older release run it by hand from the
+# Actions tab ("Run workflow") and type its tag, e.g. v1.2.0.
+name: Release fixed names
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag, e.g. v1.2.0"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  fixed-names:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - name: Copy installers to fixed names
+        run: |
+          set -euo pipefail
+          mkdir in out
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir in
+          cd in
+          copy() { # pattern → fixed name (first match only)
+            f=$(ls $1 2>/dev/null | grep -v '^PDFee-' | head -n1 || true)
+            if [ -n "$f" ]; then cp "$f" "../out/$2"; echo "$f → $2"; else echo "not found: $1"; fi
+          }
+          copy '*_x64-setup.exe'  PDFee-Windows-Setup.exe
+          copy '*_x64_*.msi'      PDFee-Windows.msi
+          copy '*_universal.dmg'  PDFee-Mac.dmg
+          copy '*_amd64.deb'      PDFee-Linux.deb
+          copy '*.x86_64.rpm'     PDFee-Linux.rpm
+          copy '*_amd64.AppImage' PDFee-Linux.AppImage
+          cd ../out
+          gh release upload "$TAG" ./* --repo "$GITHUB_REPOSITORY" --clobber

@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PDFee — Urusan PDF beres, dokumen tetap di komputer Anda</title>
+  <meta name="description" content="PDFee: aplikasi PDF gratis untuk Windows, Mac, dan Linux. Tanda tangan, isi formulir, beri stempel, gabung, kompres, dan kunci PDF langsung di komputer Anda, tanpa upload." />
+  <meta name="theme-color" content="#e5322d" />
+  <meta property="og:title" content="PDFee — Urusan PDF beres, dokumen tetap di komputer Anda" />
+  <meta property="og:description" content="Tanda tangan, isi formulir, dan beri stempel pada PDF langsung di komputer Anda. Gratis, offline, tanpa upload." />
+  <meta property="og:image" content="https://otnansirk.github.io/pdfee/assets/og.jpg" />
+  <meta property="og:type" content="website" />
+  <link rel="icon" href="assets/logo.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="nav">
+    <div class="wrap nav-in">
+      <a class="brand" href="#top" aria-label="PDFee">
+        <img src="assets/logo.svg" alt="" width="34" height="34" />
+        <span>PDF<em>ee</em></span>
+      </a>
+      <nav class="nav-links">
+        <a href="#kegunaan" data-i18n="nav.uses">Kegunaan</a>
+        <a href="#fitur" data-i18n="nav.features">Fitur</a>
+        <a href="#aman" data-i18n="nav.privacy">Keamanan</a>
+        <a href="#unduh" data-i18n="nav.download">Unduh</a>
+        <a href="#faq" data-i18n="nav.faq">FAQ</a>
+      </nav>
+      <div class="nav-right">
+        <button class="lang" id="lang" type="button" aria-label="Ganti bahasa / Change language"><span data-l="id">ID</span><span data-l="en">EN</span></button>
+        <a class="btn btn-sm btn-primary nav-cta" href="#unduh" data-i18n="nav.cta">Unduh gratis</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- ============ Hero ============ -->
+    <section class="hero">
+      <div class="wrap hero-in">
+        <h1 data-i18n="hero.title">Urusan PDF beres.<br /><span class="accent">Dokumen tetap di komputer Anda.</span></h1>
+        <p class="lead" data-i18n="hero.lead">Tanda tangan kontrak, isi formulir, beri stempel kantor, lalu kirim. Semuanya dikerjakan di komputer Anda sendiri, tanpa perlu mengunggah file ke situs mana pun.</p>
+        <div class="hero-cta">
+          <a class="btn btn-lg btn-primary" id="dl-main" href="#unduh">
+            <span class="os-ico" id="dl-main-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg></span>
+            <span><b id="dl-main-label" data-i18n="hero.cta">Unduh PDFee</b><small id="dl-main-sub" data-i18n="hero.ctaSub">Windows, Mac, dan Linux</small></span>
+          </a>
+          <a class="btn btn-lg btn-ghost" href="#unduh" id="dl-other" data-i18n="hero.other">Sistem lain</a>
+        </div>
+        <p class="ver" id="ver" hidden></p>
+      </div>
+      <div class="wrap shot-wrap">
+        <div class="window">
+          <div class="window-bar"><i></i><i></i><i></i></div>
+          <picture>
+            <source srcset="assets/app-dark.webp" media="(prefers-color-scheme: dark)" />
+            <img src="assets/app-light.webp" alt="Tampilan aplikasi PDFee" width="1440" height="900" data-i18n-alt="hero.shotAlt" />
+          </picture>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ Trust strip ============ -->
+    <section class="strip">
+      <div class="wrap strip-in">
+        <div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><span data-i18n="strip.offline">Bisa dipakai offline</span></div>
+        <div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><span data-i18n="strip.account">Tidak perlu daftar akun</span></div>
+        <div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg><span data-i18n="strip.ads">Bebas iklan &amp; pelacak</span></div>
+        <div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg><span data-i18n="strip.limit">Gratis &amp; open source</span></div>
+      </div>
+    </section>
+
+    <!-- ============ Use cases ============ -->
+    <section class="sec" id="kegunaan">
+      <div class="wrap">
+        <h2 data-i18n="use.title">Biasanya dipakai untuk momen seperti ini</h2>
+        <p class="sec-lead" data-i18n="use.lead">Urusan kecil yang sering bikin repot, apalagi kalau dokumennya penting.</p>
+        <div class="uses">
+          <article class="use"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 19H4"/><path d="M5 15c2-4 3.5-6 5-5s-1.5 5 .5 5 3-4.5 4.5-4 0 2.5 1.5 2.5 1.5-1 2.5-2"/><path d="m16 3 3 3-6 6h-3V9z"/></svg><div><q data-i18n="use.1q">“Klien kirim kontrak, minta ditandatangani hari ini.”</q><p data-i18n="use.1a">Buka PDF-nya, bubuhkan tanda tangan dan stempel kantor, lalu kirim balik lewat WhatsApp atau email. Tanpa mencetak, tanpa scan.</p></div></article>
+          <article class="use"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8"/><rect x="8" y="15" width="3" height="3" rx=".5"/></svg><div><q data-i18n="use.2q">“Formulir ini harus diisi dan dikirim balik dalam bentuk PDF.”</q><p data-i18n="use.2a">Ketik langsung di kolom isian, centang yang perlu, lalu simpan. Tidak perlu print, isi pakai pulpen, lalu scan ulang.</p></div></article>
+          <article class="use"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/></svg><div><q data-i18n="use.3q">“Nota dan foto struk perlu dijadikan satu PDF untuk reimburse.”</q><p data-i18n="use.3a">Pilih semua fotonya sekaligus, PDFee menyusunnya jadi satu file. Kalau ukurannya besar, kompres dulu sebelum dikirim.</p></div></article>
+          <article class="use"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="11" r="2"/><path d="M6 15.5c.6-1.2 1.5-1.8 2.5-1.8s1.9.6 2.5 1.8"/><path d="M14 10h4"/><path d="M14 13.5h4" stroke-width="3.2"/></svg><div><q data-i18n="use.4q">“Perlu kirim fotokopi KTP, tapi tidak semua datanya harus terlihat.”</q><p data-i18n="use.4a">Sensor bagian yang tidak perlu secara permanen, lalu tambahkan watermark seperti “Hanya untuk keperluan pendaftaran”.</p></div></article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ Features ============ -->
+    <section class="sec sec-alt" id="fitur">
+      <div class="wrap">
+        <h2 data-i18n="feat.title">Yang biasa Anda cari di situs PDF online, ada di sini</h2>
+        <p class="sec-lead" data-i18n="feat.lead">Bedanya, tidak ada antre upload, dan Anda tidak perlu bertanya-tanya file Anda disimpan di mana.</p>
+        <div class="grid">
+          <article class="card"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/><path d="m13.5 6.5 4 4"/><path d="M15 20h6"/></svg><h3 data-i18n="f.edit.t">Edit teks yang sudah ada</h3><p data-i18n="f.edit.d">Salah ketik nama atau angka? Perbaiki langsung di PDF-nya, dengan huruf yang dibuat semirip mungkin dengan aslinya.</p></article>
+          <article class="card"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 19H4"/><path d="M5 15c2-4 3.5-6 5-5s-1.5 5 .5 5 3-4.5 4.5-4 0 2.5 1.5 2.5 1.5-1 2.5-2"/><path d="m16 3 3 3-6 6h-3V9z"/></svg><h3 data-i18n="f.sign.t">Tanda tangan</h3><p data-i18n="f.sign.d">Gambar sekali dengan mouse, atau foto tanda tangan Anda di kertas. Latarnya dirapikan otomatis, jadi hasilnya tetap bersih.</p></article>
+          <article class="card"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 22h14"/><path d="M19.27 13.73A2.5 2.5 0 0 0 17.5 13h-11A2.5 2.5 0 0 0 4 15.5V17a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-1.5c0-.66-.26-1.3-.73-1.77Z"/><path d="M14 13V8.5C14 7 15 7 15 5a3 3 0 0 0-6 0c0 2 1 2 1 3.5V13"/></svg><h3 data-i18n="f.stamp.t">Stempel kantor</h3><p data-i18n="f.stamp.d">Upload stempel kantor sekali, lalu tinggal pakai di dokumen mana saja. Ada juga cap siap pakai seperti DISETUJUI dan LUNAS.</p></article>
+          <article class="card"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8"/><rect x="8" y="15" width="3" height="3" rx=".5"/></svg><h3 data-i18n="f.form.t">Isi formulir</h3><p data-i18n="f.form.d">Ketik di kolom isian, centang kotak, dan pilih opsi, tanpa perlu dicetak lalu dipindai ulang.</p></article>
+          <article class="card"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M7 9h10M7 12h10M7 15h6" opacity=".45"/></svg><h3 data-i18n="f.redact.t">Sensor permanen</h3><p data-i18n="f.redact.d">Tutup NIK, nomor rekening, atau data pribadi sebelum dokumen dikirim. Teks di baliknya ikut dihapus, bukan sekadar ditimpa kotak hitam.</p></article>
+          <article class="card"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="10" height="13" rx="1.5"/><path d="M8 20h10.5a1.5 1.5 0 0 0 1.5-1.5V8"/><path d="m14 12 3 3 3-3" transform="translate(0 -3)"/></svg><h3 data-i18n="f.pages.t">Atur halaman</h3><p data-i18n="f.pages.d">Gabungkan beberapa PDF, ubah urutan, putar, atau buang halaman yang tidak perlu.</p></article>
+          <article class="card"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.1 15.9M14.5 14.5 20 20M8.1 8.1 12 12"/></svg><h3 data-i18n="f.split.t">Pisah PDF</h3><p data-i18n="f.split.d">Ambil halaman yang Anda perlukan saja, atau pecah jadi satu file per halaman.</p></article>
+          <article class="card"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14h6v6"/><path d="M20 10h-6V4"/><path d="M14 10l7-7"/><path d="M3 21l7-7"/></svg><h3 data-i18n="f.compress.t">Kompres PDF</h3><p data-i18n="f.compress.d">Perkecil ukuran file supaya muat di batas lampiran email atau formulir online.</p></article>
+          <article class="card"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><h3 data-i18n="f.lock.t">Kunci dengan password</h3><p data-i18n="f.lock.d">Pasang password sebelum mengirim dokumen sensitif. Isinya dienkripsi dengan AES-256.</p></article>
+          <article class="card"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="m8.5 16 7-7"/><path d="M8.5 12.5 12 9"/></svg><h3 data-i18n="f.wm.t">Watermark &amp; nomor halaman</h3><p data-i18n="f.wm.d">Tambahkan tulisan seperti RAHASIA atau logo di setiap halaman, plus nomor halaman otomatis.</p></article>
+          <article class="card"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/></svg><h3 data-i18n="f.img.t">Foto ke PDF</h3><p data-i18n="f.img.d">Foto KTP, nota, atau hasil scan HP jadi satu PDF yang rapi dan siap dikirim.</p></article>
+          <article class="card"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="2.6"/><circle cx="6" cy="12" r="2.6"/><circle cx="18" cy="19" r="2.6"/><path d="m8.3 10.8 7.4-4.3M8.3 13.2l7.4 4.3"/></svg><h3 data-i18n="f.share.t">Langsung bagikan</h3><p data-i18n="f.share.d">Selesai edit, langsung kirim ke WhatsApp, Telegram, atau email. Tidak perlu simpan dulu lalu mencari filenya lagi.</p></article>
+        </div>
+        <p class="also" data-i18n="feat.also">Ada juga stabilo, coret bebas, cari teks (Ctrl+F), mode gelap, dan draft otomatis, jadi pekerjaan yang lupa disimpan masih bisa dilanjutkan.</p>
+      </div>
+    </section>
+
+    <!-- ============ Privacy ============ -->
+    <section class="sec" id="aman">
+      <div class="wrap privacy">
+        <div class="privacy-text">
+          <h2 data-i18n="priv.title">Dokumen penting sebaiknya tidak mampir ke mana-mana</h2>
+          <p class="sec-lead" data-i18n="priv.lead">Kontrak, slip gaji, foto KTP: banyak dokumen yang sebenarnya kurang nyaman diunggah ke server orang lain. Di PDFee, file dibuka, diedit, dan disimpan di komputer Anda sendiri. Itu saja.</p>
+          <ul class="checks">
+            <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><span data-i18n="priv.1"><b>Tidak butuh internet.</b> PDFee bekerja sepenuhnya offline dan tidak mengirim file Anda ke mana pun.</span></li>
+            <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg><span data-i18n="priv.2"><b>File asli tetap utuh.</b> Hasil edit disimpan sebagai file baru, jadi aslinya aman kalau Anda berubah pikiran.</span></li>
+            <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><span data-i18n="priv.3"><b>Tanpa akun, tanpa pelacak.</b> Tidak perlu mendaftar, dan tidak ada yang mencatat apa yang Anda kerjakan.</span></li>
+            <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span data-i18n="priv.4"><b>Kodenya terbuka.</b> Siapa pun bisa memeriksa cara kerja PDFee, jadi Anda tidak perlu sekadar percaya.</span></li>
+          </ul>
+        </div>
+        <div class="privacy-art" aria-hidden="true">
+          <div class="pa-laptop">
+            <div class="pa-doc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg></div>
+            <div class="pa-shield"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></div>
+          </div>
+          <div class="pa-cloud">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.7-9h1.8a4.5 4.5 0 1 1 0 9Z"/></svg>
+            <span class="pa-x"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ Download ============ -->
+    <section class="sec sec-alt" id="unduh">
+      <div class="wrap">
+        <h2 data-i18n="dl.title">Siap dicoba?</h2>
+        <p class="sec-lead" data-i18n="dl.lead">Gratis dan tanpa daftar akun. Pilih sistem komputer Anda.</p>
+        <div class="dl-grid">
+          <article class="dl-card" data-os="windows">
+            <div class="dl-head">
+              <svg class="os" viewBox="0 0 24 24"><path fill="currentColor" d="M3 5.5 10.5 4.4v7.1H3zm0 13 7.5 1.1v-7H3zm8.5 1.3L21 21v-8.5h-9.5zm0-15.6v7.3H21V3z"/></svg>
+              <div><h3>Windows</h3><p data-i18n="dl.win.req">Windows 10 dan 11</p></div>
+            </div>
+            <a class="btn btn-primary btn-block" data-file="PDFee-Windows-Setup.exe" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg><span data-i18n="dl.win.btn">Unduh installer (.exe)</span></a>
+            <a class="dl-alt" data-file="PDFee-Windows.msi" href="#" data-i18n="dl.win.alt">Versi .msi untuk kantor/IT</a>
+          </article>
+          <article class="dl-card" data-os="mac">
+            <div class="dl-head">
+              <svg class="os" viewBox="0 0 24 24"><path fill="currentColor" d="M16.4 12.6c0-2.6 2.1-3.8 2.2-3.9-1.2-1.8-3.1-2-3.7-2-1.6-.2-3.1.9-3.9.9-.8 0-2-.9-3.4-.9-1.7 0-3.3 1-4.2 2.6-1.8 3.1-.5 7.7 1.3 10.2.9 1.2 1.9 2.6 3.2 2.6 1.3-.1 1.8-.8 3.3-.8 1.6 0 2 .8 3.4.8 1.4 0 2.3-1.3 3.1-2.5 1-1.4 1.4-2.8 1.4-2.9 0 0-2.7-1-2.7-4.1ZM13.8 5c.7-.9 1.2-2 1-3.2-1 0-2.3.7-3 1.6-.7.8-1.2 2-1.1 3.1 1.2.1 2.3-.6 3.1-1.5Z"/></svg>
+              <div><h3>macOS <span class="badge" data-i18n="dl.beta">Beta</span></h3><p data-i18n="dl.mac.req">macOS 10.15+, Apple Silicon &amp; Intel</p></div>
+            </div>
+            <a class="btn btn-primary btn-block" data-file="PDFee-Mac.dmg" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg><span data-i18n="dl.mac.btn">Unduh untuk Mac (.dmg)</span></a>
+            <span class="dl-alt muted" data-i18n="dl.mac.alt">Satu file untuk semua Mac</span>
+          </article>
+          <article class="dl-card" data-os="linux">
+            <div class="dl-head">
+              <svg class="os" viewBox="0 0 24 24"><path fill="currentColor" d="M12 2c-2 0-3.3 1.7-3.3 4.3 0 1.3.2 2.2-.6 3.5C7 11.3 5.6 13.4 5.6 16c0 .5 0 .9.2 1.3-.7.4-1.8.6-1.8 1.6 0 1.2 1.6 1 2.3 1.6.8.7 1.2 1.5 2.5 1.5 1 0 1.6-.6 2.1-1h2.2c.5.4 1.1 1 2.1 1 1.3 0 1.7-.8 2.5-1.5.7-.6 2.3-.4 2.3-1.6 0-1-1.1-1.2-1.8-1.6.1-.4.2-.8.2-1.3 0-2.6-1.4-4.7-2.5-6.2-.8-1.3-.6-2.2-.6-3.5C15.3 3.7 14 2 12 2Zm-1.4 4.3c.4 0 .7.5.7 1.1 0 .3-.1.5-.2.7l-.6-.1c.1-.2.1-.4.1-.6 0-.4-.1-.6-.3-.6s-.3.3-.3.6v.2l-.5.3c0-.1-.1-.3-.1-.5 0-.6.4-1.1.8-1.1Zm2.7 0c.5 0 .9.5.9 1.1 0 .2 0 .4-.1.5l-.5-.2v-.3c0-.4-.2-.6-.4-.6s-.4.3-.4.6v.3l-.6.1c-.1-.2-.1-.4-.1-.5 0-.6.5-1 1.2-1Zm-1.4 2.1c.7 0 1.6.6 1.6.9s-.9 1-1.6 1-1.6-.6-1.6-1 .9-.9 1.6-.9Z"/></svg>
+              <div><h3>Linux</h3><p data-i18n="dl.linux.req">64-bit (x86_64)</p></div>
+            </div>
+            <a class="btn btn-primary btn-block" data-file="PDFee-Linux.deb" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg><span data-i18n="dl.linux.btn">Ubuntu, Debian, Mint (.deb)</span></a>
+            <div class="dl-row">
+              <a class="btn btn-ghost" data-file="PDFee-Linux.rpm" href="#" data-i18n="dl.linux.rpm">Fedora (.rpm)</a>
+              <a class="btn btn-ghost" data-file="PDFee-Linux.AppImage" href="#" data-i18n="dl.linux.appimage">Lainnya (AppImage)</a>
+            </div>
+          </article>
+        </div>
+        <p class="dl-note"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg><span data-i18n="dl.update">Sudah memakai PDFee? Pasang saja versi baru di atasnya. Draft, tanda tangan, dan stempel Anda tetap ada.</span></p>
+      </div>
+    </section>
+
+    <!-- ============ First open ============ -->
+    <section class="sec" id="pasang">
+      <div class="wrap">
+        <h2 data-i18n="guide.title">Muncul peringatan saat pertama dibuka? Itu normal.</h2>
+        <p class="sec-lead" data-i18n="guide.lead">PDFee belum memakai sertifikat “code signing” berbayar, jadi Windows dan Mac belum mengenalnya. Langkah ini cukup dilakukan sekali.</p>
+        <div class="tabs" role="tablist">
+          <button class="tab on" data-tab="windows" role="tab">Windows</button>
+          <button class="tab" data-tab="mac" role="tab">macOS</button>
+          <button class="tab" data-tab="linux" role="tab">Linux</button>
+        </div>
+        <div class="tab-panel" data-panel="windows">
+          <ol class="steps">
+            <li><div class="step-txt"><b data-i18n="g.win.1t">Buka file yang diunduh</b><span data-i18n="g.win.1d">Klik dua kali <code>PDFee-Windows-Setup.exe</code>. Muncul layar biru “Windows protected your PC”.</span></div>
+              <div class="mock mock-win"><b>Windows protected your PC</b><p>Microsoft Defender SmartScreen prevented an unrecognized app from starting…</p><u class="hl">More info</u><span class="mock-btn">Don't run</span></div></li>
+            <li><div class="step-txt"><b data-i18n="g.win.2t">Klik “More info” lalu “Run anyway”</b><span data-i18n="g.win.2d">Dalam Bahasa Indonesia: “Info selengkapnya” lalu “Tetap jalankan”.</span></div>
+              <div class="mock mock-win"><b>Windows protected your PC</b><p>App: PDFee-Windows-Setup.exe<br />Publisher: Unknown publisher</p><span class="mock-btn hl-btn">Run anyway</span><span class="mock-btn">Don't run</span></div></li>
+            <li><div class="step-txt"><b data-i18n="g.win.3t">Ikuti langkah instalasi</b><span data-i18n="g.win.3d">PDFee muncul di menu Start. PDF bisa dibuka lewat klik kanan → Open with → PDFee.</span></div></li>
+          </ol>
+        </div>
+        <div class="tab-panel" data-panel="mac" hidden>
+          <ol class="steps">
+            <li><div class="step-txt"><b data-i18n="g.mac.1t">Pasang aplikasinya</b><span data-i18n="g.mac.1d">Buka <code>PDFee-Mac.dmg</code>, lalu seret ikon PDFee ke folder Applications.</span></div>
+              <div class="mock mock-mac"><div class="mm-app"><img src="assets/logo.svg" alt="" />PDFee</div><span class="mm-arrow">→</span><div class="mm-app"><span class="mm-folder"></span>Applications</div></div></li>
+            <li><div class="step-txt"><b data-i18n="g.mac.2t">Buka sekali, lalu tutup pesannya</b><span data-i18n="g.mac.2d">Mac akan bilang aplikasinya tidak bisa diverifikasi. Klik “Done” atau “OK”.</span></div></li>
+            <li><div class="step-txt"><b data-i18n="g.mac.3t">System Settings → Privacy &amp; Security</b><span data-i18n="g.mac.3d">Gulir ke bawah, klik “Open Anyway”, lalu masukkan password Mac. Selesai — berikutnya PDFee terbuka seperti biasa.</span></div>
+              <div class="mock mock-macset"><b>Security</b><p>“PDFee” was blocked to protect your Mac.</p><span class="mock-btn hl-btn">Open Anyway</span></div></li>
+          </ol>
+        </div>
+        <div class="tab-panel" data-panel="linux" hidden>
+          <ol class="steps">
+            <li><div class="step-txt"><b data-i18n="g.lin.1t">Ubuntu, Debian, Mint</b><span data-i18n="g.lin.1d">Klik dua kali <code>PDFee-Linux.deb</code> lalu “Install”. Atau lewat terminal:</span><code class="cmd">sudo apt install ./PDFee-Linux.deb</code></div></li>
+            <li><div class="step-txt"><b data-i18n="g.lin.2t">Fedora, openSUSE</b><code class="cmd">sudo dnf install ./PDFee-Linux.rpm</code></div></li>
+            <li><div class="step-txt"><b data-i18n="g.lin.3t">AppImage (distro lain)</b><span data-i18n="g.lin.3d">Klik kanan → Properties → izinkan dijalankan sebagai program, lalu klik dua kali.</span></div></li>
+          </ol>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ FAQ ============ -->
+    <section class="sec sec-alt" id="faq">
+      <div class="wrap narrow">
+        <h2 data-i18n="faq.title">Pertanyaan yang sering ditanyakan</h2>
+        <details><summary data-i18n="q1">Apakah PDFee benar-benar gratis?</summary><p data-i18n="a1">Ya. Tidak ada versi berbayar, tidak ada batas jumlah file, dan tidak ada watermark yang ditempel diam-diam. PDFee adalah software open source berlisensi GPL-3.0.</p></details>
+        <details><summary data-i18n="q2">Apakah file saya diunggah ke internet?</summary><p data-i18n="a2">Tidak. Semua proses terjadi di komputer Anda, dan PDFee tetap bisa dipakai tanpa koneksi internet.</p></details>
+        <details><summary data-i18n="q3">Kenapa Windows atau Mac menampilkan peringatan?</summary><p data-i18n="a3">Karena PDFee belum memakai sertifikat code signing, yang biayanya cukup besar untuk proyek gratis. Aplikasi lain yang belum bersertifikat juga mendapat peringatan yang sama. Lihat <a href="#pasang">cara membukanya</a>, cukup sekali.</p></details>
+        <details><summary data-i18n="q4">Apakah tanda tangan dan stempel saya aman?</summary><p data-i18n="a4">Tanda tangan dan stempel yang Anda simpan hanya ada di komputer Anda dan hanya bisa dibaca akun komputer Anda.</p></details>
+        <details><summary data-i18n="q5">Kalau aplikasi tertutup sebelum saya menyimpan?</summary><p data-i18n="a5">PDFee menyimpan draft otomatis. Saat dibuka lagi, pekerjaan Anda bisa dilanjutkan dari halaman awal.</p></details>
+        <details><summary data-i18n="q6">Apakah ada versi HP?</summary><p data-i18n="a6">Belum. Saat ini PDFee tersedia untuk komputer dan laptop: Windows, Mac, dan Linux.</p></details>
+        <details><summary data-i18n="q7">Bagaimana cara update ke versi terbaru?</summary><p data-i18n="a7">Unduh lagi dari halaman ini dan pasang seperti biasa. Versi lama tergantikan, data Anda tetap ada.</p></details>
+      </div>
+    </section>
+    <!-- ============ Closing CTA ============ -->
+    <section class="end">
+      <div class="wrap">
+        <h2 data-i18n="end.title">Coba di dokumen berikutnya yang perlu Anda tanda tangani</h2>
+        <p class="sec-lead" data-i18n="end.lead">Gratis, tanpa daftar akun, dan dokumen Anda tetap di komputer Anda sendiri.</p>
+        <div class="hero-cta">
+          <a class="btn btn-lg btn-primary" id="dl-end" href="#unduh"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg><span data-i18n="end.cta">Unduh PDFee</span></a>
+        </div>
+        <a class="end-other" href="#unduh" data-i18n="end.other">Lihat semua pilihan unduhan</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <div class="wrap foot-in">
+      <div class="brand small"><img src="assets/logo.svg" alt="" width="24" height="24" /><span>PDF<em>ee</em></span></div>
+      <a href="https://github.com/otnansirk/pdfee" rel="noopener" data-i18n="foot.source">Kode sumber</a>
+    </div>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>

@@ -24,7 +24,8 @@ di komputer Anda, tanpa koneksi internet, jadi dokumen yang rahasia tetap aman.
 
 ## Unduh
 
-Ambil versi terbaru di halaman **[Releases](https://github.com/otnansirk/pdfee/releases/latest)**.
+Unduh di website **[otnansirk.github.io/pdfee](https://otnansirk.github.io/pdfee/)**, atau di halaman
+**[Releases](https://github.com/otnansirk/pdfee/releases/latest)**.
 
 | Sistem | File yang diunduh |
 |---|---|
@@ -106,7 +107,8 @@ saving a file first; automatic drafts; dark mode.
 
 ### Download
 
-Get the latest version from **[Releases](https://github.com/otnansirk/pdfee/releases/latest)**
+Get it from the website **[otnansirk.github.io/pdfee](https://otnansirk.github.io/pdfee/)** or from
+**[Releases](https://github.com/otnansirk/pdfee/releases/latest)**
 (see the table above for which file to pick). The macOS build is **beta**.
 
 ### Opening it the first time
