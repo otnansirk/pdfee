@@ -2191,19 +2191,19 @@ async function prepareShare() {
 
 function renderShareMenu(state, info = null) {
   const item = (act, icon, title, hint, cls = "") => `
-    <button data-share="${act}" class="${cls}" ${state === "ready" ? "" : "disabled"}><i class="ico">${ICONS[icon]}</i><div><b>${title}</b><span>${hint}</span></div></button>`;
+    <button data-share="${act}" class="${cls}" ${state === "ready" ? "" : "disabled"}><i class="ico">${ICONS[icon]}</i><div><b>${title}</b>${hint ? `<span>${hint}</span>` : ""}</div></button>`;
   const items = [
     shareCaps.native && item("native", "share", "Bagikan ke aplikasi…",
       IS_MAC ? "AirDrop, Mail, Pesan, WhatsApp, dll." : "WhatsApp, Mail, Nearby Share, dll."),
-    item("copy", "copy", "Salin file", keys("Lalu tempel (Ctrl+V) di chat atau email")),
-    item("drag", "dragout", "Seret ke aplikasi lain", "Tahan & tarik ke jendela Telegram, Gmail, dll.", "drag-item"),
+    item("copy", "copy", "Salin file", ""),
+    item("drag", "dragout", "Seret ke aplikasi lain", "Tahan & seret", "drag-item"),
     shareCaps.email && item("email", "mail", "Kirim lewat email", "Buka aplikasi email, PDF sudah terlampir"),
   ].filter(Boolean).join("");
   const warn = state === "ready" && info?.notes?.length
     ? `<div class="share-warn"><b>Perhatian:</b> ${info.notes.join("; ")}.</div>` : "";
   const foot = {
     busy: `<div class="share-foot"><span class="mini-spin"></span>Menyiapkan PDF…</div>`,
-    ready: `<div class="share-foot">File sementara di komputer ini, dihapus otomatis setelah 24 jam.</div>`,
+    ready: "",
     error: `<div class="share-foot error">Gagal menyiapkan PDF: ${String(info?.message || info).replace(/[<>&]/g, "")}</div>`,
   }[state];
   $("#share-menu").innerHTML = warn + items + foot;
@@ -2247,7 +2247,7 @@ async function shareAction(act) {
     closeShareMenu();
     try {
       await invoke("share_copy", { path });
-      toast(`${name} disalin. Buka chat atau email, lalu tekan Ctrl+V.`, false, 6000);
+      toast(`${name} disalin`, false, 3000);
     } catch (e) {
       console.error(e);
       toast("Tidak bisa menyalin file. Coba “Seret ke aplikasi lain”.", true, 5000);

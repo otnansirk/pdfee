@@ -1,9 +1,12 @@
 //! Share (Bagikan): hand the edited PDF straight to another app (WhatsApp, Telegram, email, …)
 //! without the user saving it somewhere first.
 //!
-//! The other app reads from a file, so the PDF is written to PDFee's own cache folder
-//! (`<cache>/share/<random>/<name>.pdf`, readable only by this user) and removed after
-//! 24 hours — long enough for a chat app to finish sending, short enough not to fill the disk.
+//! The other app reads from a file, so the PDF is written to `<folder>/<random>/<name>.pdf`
+//! (readable only by this user) and removed after 24 hours — long enough for a chat app to
+//! finish sending, short enough not to fill the disk. The folder is PDFee's cache folder on
+//! Windows/macOS; on Linux it is `~/Downloads/PDFee Desktop`, because apps installed as
+//! Snap or Flatpak (e.g. Telegram) may not read hidden folders like ~/.cache, while every one
+//! of them may read the Downloads folder. It disappears again once it is empty.
 //! PDFee itself still never talks to the network: the app the user picks does the sending.
 //!
 //! Ways to share, each only offered where it works (see `caps`):
@@ -19,8 +22,21 @@ use tauri::Manager;
 
 const KEEP_FOR: Duration = Duration::from_secs(24 * 60 * 60);
 
-fn root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+fn cache_root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(app.path().app_cache_dir().map_err(|e| e.to_string())?.join("share"))
+}
+
+#[cfg(target_os = "linux")]
+fn root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    match app.path().download_dir() {
+        Ok(d) if d.is_dir() => Ok(d.join("PDFee Desktop")),
+        _ => cache_root(app),
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    cache_root(app)
 }
 
 fn private_dir(d: &Path) -> Result<(), String> {
@@ -55,10 +71,25 @@ fn clean_name(name: &str) -> String {
     format!("{s}.pdf")
 }
 
-/// Remove shared copies older than 24 hours (and anything left half-written).
+/// Remove shared copies older than 24 hours, and the folder itself once it is empty.
 pub fn cleanup(app: &tauri::AppHandle) {
-    let Ok(r) = root(app) else { return };
-    let Ok(entries) = fs::read_dir(&r) else { return };
+    let mut roots = vec![];
+    if let Ok(r) = root(app) {
+        roots.push(r);
+    }
+    // Linux before this version kept them in the cache folder too.
+    if let Ok(r) = cache_root(app) {
+        if !roots.contains(&r) {
+            roots.push(r);
+        }
+    }
+    for r in roots {
+        clean_root(&r);
+    }
+}
+
+fn clean_root(r: &Path) {
+    let Ok(entries) = fs::read_dir(r) else { return };
     let now = SystemTime::now();
     for e in entries.flatten() {
         let old = e
@@ -66,10 +97,13 @@ pub fn cleanup(app: &tauri::AppHandle) {
             .and_then(|m| m.modified())
             .map(|t| now.duration_since(t).unwrap_or_default() > KEEP_FOR)
             .unwrap_or(true);
-        if old {
+        // Only our own folders (16 hex characters); never touch anything the user put there.
+        let ours = e.file_name().to_str().is_some_and(|n| n.len() == 16 && n.bytes().all(|b| b.is_ascii_hexdigit()));
+        if old && ours && e.path().is_dir() {
             let _ = fs::remove_dir_all(e.path());
         }
     }
+    let _ = fs::remove_dir(r); // only succeeds when empty
 }
 
 /// Write the PDF for sharing and return its path. Each share gets its own folder, so the
