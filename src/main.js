@@ -2761,7 +2761,6 @@ document.addEventListener("pointerdown", (e) => {
   if (!e.target.closest(".tools-wrap")) $("#tools-menu").classList.add("hidden");
   if (!e.target.closest(".share-wrap") && !$("#share-menu").classList.contains("hidden")) closeShareMenu();
 });
-$("#btn-images-empty").addEventListener("click", () => imagesToPdf());
 
 // ---------------------------------------------------------------------------
 // Tooltips
@@ -2831,10 +2830,17 @@ document.addEventListener("pointerdown", (e) => { if (!e.target.closest(".stamp-
 window.addEventListener("pointermove", movePlacementGhost);
 document.addEventListener("mouseleave", () => $("#place-ghost").classList.add("hidden"));
 
+/** Open PDFs; pictures (JPG/PNG) become PDF pages, like dropping them on the window. */
 async function pickFile() {
-  const picked = await openDialog({ multiple: true, filters: [{ name: "PDF", extensions: ["pdf", "PDF"] }] });
+  const picked = await openDialog({
+    multiple: true,
+    filters: [{ name: "PDF & gambar", extensions: ["pdf", "PDF", "jpg", "JPG", "jpeg", "JPEG", "png", "PNG"] }],
+  });
   const paths = Array.isArray(picked) ? picked : picked ? [picked] : [];
-  if (paths.length) openPaths(paths);
+  const pdfs = paths.filter((p) => /\.pdf$/i.test(p));
+  const imgs = paths.filter((p) => IMAGE_RE.test(p));
+  if (pdfs.length) await openPaths(pdfs);
+  if (imgs.length) await imagesToPdf(imgs);
 }
 
 /** Small choice dialog. Resolves to the chosen option id, or null. */
