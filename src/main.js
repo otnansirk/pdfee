@@ -4,13 +4,14 @@ import { invoke } from "@tauri-apps/api/core";
 import { open as openDialog, save as saveDialog, ask } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { listen } from "@tauri-apps/api/event";
 import { buildPdf, rectToUserSpace, hexToBytes } from "./export.js";
 import { setupSignatureDialog } from "./signature.js";
 import { FONTS, LINE_HEIGHT, guessFont } from "./fonts.js";
 import { ICONS, hydrateIcons } from "./icons.js";
 import { setupStampMenu, HIGHLIGHT_COLORS } from "./stamps.js";
 import { loadWidgets, makeFieldEl, syncFieldEls } from "./forms.js";
-import { watermarkDialog, pageNumberDialog, splitDialog, protectDialog, imagesDialog } from "./tools.js";
+import { watermarkDialog, pageNumberDialog, splitDialog, protectDialog, imagesDialog, aboutDialog } from "./tools.js";
 import { decorItems, measureCss } from "./decor.js";
 import { addImagePages } from "./images.js";
 
@@ -18,6 +19,12 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => document.querySelectorAll(s);
+// Paths come from the OS: "/" on Linux and macOS, "\\" on Windows.
+const dirname = (p) => p.replace(/[\\/][^\\/]*$/, "");
+const joinPath = (dir, name) => `${dir}${dir.includes("\\") && !dir.includes("/") ? "\\" : "/"}${name}`;
+const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+/** Shortcut labels as Mac users know them: Ctrl+Z becomes the Command symbol. */
+const keys = (s) => (IS_MAC ? s.replace(/Ctrl\+/g, "⌘").replace(/Shift\+/g, "⇧").replace(/\bAlt\b/g, "⌥") : s);
 const PDFJS_OPTS = {
   cMapUrl: "/pdfjs/cmaps/",
   cMapPacked: true,
@@ -81,7 +88,7 @@ const newId = (p) => `${p}${uid++}`;
 let toastTimer;
 function toast(msg, isError = false, ms = 2800) {
   const t = $("#toast");
-  t.textContent = msg;
+  t.textContent = keys(msg);
   t.classList.toggle("error", isError);
   t.classList.add("show");
   clearTimeout(toastTimer);
@@ -188,7 +195,7 @@ async function confirmDiscard() {
  * Returns {bytes, usedPassword} or null when cancelled / failed.
  */
 async function readPdfBytes(path) {
-  const name = path.split("/").pop();
+  const name = path.split(/[\\/]/).pop();
   let raw;
   try {
     raw = new Uint8Array(await invoke("read_file", { path }));
@@ -324,7 +331,7 @@ async function loadPdf(bytes, path) {
   S.bytes = bytes;
   S.workBytes = bytes;
   S.path = path;
-  S.name = path.split("/").pop();
+  S.name = path.split(/[\\/]/).pop();
   S.pdfPages = [];
   for (let i = 1; i <= pdf.numPages; i++) S.pdfPages.push(await pdf.getPage(i));
   S.origPages = S.pdfPages;
@@ -848,7 +855,7 @@ async function insertFiles(paths, at = insertIndex()) {
   const files = [];
   for (const path of paths) {
     const res = await readPdfBytes(path);
-    if (res) files.push({ name: path.split("/").pop(), bytes: res.bytes });
+    if (res) files.push({ name: path.split(/[\\/]/).pop(), bytes: res.bytes });
   }
   if (!files.length) return;
   toast("Menggabungkan…", false, 10000);
@@ -1895,7 +1902,7 @@ function setTool(tool) {
 }
 
 function refreshUi() {
-  $("#status-hint").textContent = S.pdf ? HINTS[S.tool] || "" : "";
+  $("#status-hint").textContent = S.pdf ? keys(HINTS[S.tool] || "") : "";
   setDirty(S.dirty);
   buildCtxbar();
 }
@@ -2095,7 +2102,7 @@ async function reportSaved(path, { replacedChars, report, coverStart }, extra = 
   if (notes.length) {
     await ask(`File tersimpan${info}.\n\nPerhatian: ${notes.join("; ")}.`, { title: "PDFee", kind: "warning" });
   } else {
-    toast(`Tersimpan: ${path.split("/").pop()}${info}`, false, 4500);
+    toast(`Tersimpan: ${path.split(/[\\/]/).pop()}${info}`, false, 4500);
   }
 }
 
@@ -2138,7 +2145,7 @@ async function savePdf({ pageIds = null } = {}) {
         // a document made here now has a home on disk
         S.isNew = false;
         S.path = path;
-        S.name = path.split("/").pop();
+        S.name = path.split(/[\\/]/).pop();
         S.draftId = draftIdFor(path);
       }
       setDirty(false);
@@ -2362,9 +2369,9 @@ async function splitPdf() {
   await removalQueue;
   const ranges = await splitDialog(S.pages.length);
   if (!ranges) return;
-  const dir = await openDialog({ directory: true, title: "Pilih folder untuk menyimpan hasil pisah", defaultPath: S.path?.replace(/\/[^/]*$/, "") });
+  const dir = await openDialog({ directory: true, title: "Pilih folder untuk menyimpan hasil pisah", defaultPath: S.path ? dirname(S.path) : undefined });
   if (!dir || Array.isArray(dir)) return;
-  const files = ranges.map(([a, b]) => ({ a, b, path: `${dir}/${baseName()}-hal-${a === b ? a : `${a}-${b}`}.pdf` }));
+  const files = ranges.map(([a, b]) => ({ a, b, path: joinPath(dir, `${baseName()}-hal-${a === b ? a : `${a}-${b}`}.pdf`) }));
   const exist = await invoke("existing_paths", { paths: files.map((f) => f.path) });
   if (exist.length && !(await ask(`${exist.length} file dengan nama yang sama sudah ada di folder itu dan akan ditimpa. Lanjutkan?`, { title: "PDFee", kind: "warning" }))) return;
   const cache = {};
@@ -2425,7 +2432,7 @@ async function imagesToPdf(paths = null) {
   const files = [];
   const failed = [];
   for (const path of paths) {
-    const name = path.split("/").pop();
+    const name = path.split(/[\\/]/).pop();
     try {
       files.push({ name, bytes: new Uint8Array(await invoke("read_image", { path })) });
     } catch {
@@ -2439,9 +2446,9 @@ async function imagesToPdf(paths = null) {
       doc.setProducer("PDFee");
       failed.push(...(await addImagePages(doc, files, opts)));
       if (!doc.getPageCount()) return toast("Tidak ada gambar yang bisa dipakai.", true, 5000);
-      const dir = paths[0].replace(/\/[^/]*$/, "");
-      const name = paths.length === 1 ? paths[0].split("/").pop().replace(/\.[^.]+$/, "") : "gambar";
-      if (!(await loadPdf(await doc.save(), `${dir}/${name}.pdf`))) return;
+      const dir = dirname(paths[0]);
+      const name = paths.length === 1 ? paths[0].split(/[\\/]/).pop().replace(/\.[^.]+$/, "") : "gambar";
+      if (!(await loadPdf(await doc.save(), joinPath(dir, `${name}.pdf`)))) return;
       S.isNew = true;
       setDirty(true);
     } else {
@@ -2614,7 +2621,7 @@ $("#tools-menu").addEventListener("click", (e) => {
   const b = e.target.closest("[data-tool-act]");
   if (!b || b.disabled) return;
   $("#tools-menu").classList.add("hidden");
-  ({ search: openSearch, compress: openCompress, watermark: editWatermark, numbers: editPageNumbers, split: splitPdf, protect: protectPdf, images: () => imagesToPdf() })[b.dataset.toolAct]();
+  ({ search: openSearch, compress: openCompress, watermark: editWatermark, numbers: editPageNumbers, split: splitPdf, protect: protectPdf, images: () => imagesToPdf(), about: () => aboutDialog(__APP_VERSION__) })[b.dataset.toolAct]();
 });
 document.addEventListener("pointerdown", (e) => {
   if (!e.target.closest(".tools-wrap")) $("#tools-menu").classList.add("hidden");
@@ -2633,7 +2640,7 @@ function bindTooltips() {
     tip.classList.remove("show");
     if (!t || t.closest("dialog")) return; // the modal sits above the tooltip layer
     timer = setTimeout(() => {
-      tip.textContent = t.dataset.tip;
+      tip.textContent = keys(t.dataset.tip);
       const r = t.getBoundingClientRect();
       tip.style.left = "0px";
       tip.classList.add("show");
@@ -2649,6 +2656,7 @@ function bindTooltips() {
 // Wiring
 // ---------------------------------------------------------------------------
 hydrateIcons();
+if (IS_MAC) $$(".menu span").forEach((el) => (el.textContent = keys(el.textContent)));
 document.addEventListener("focusout", (e) => { if (e.target.closest?.(".fld")) S.formSession = null; });
 $("#flatten").addEventListener("change", (e) => {
   S.flattenForm = e.target.checked;
@@ -2864,7 +2872,7 @@ getCurrentWebview().onDragDropEvent(async (ev) => {
   if (!pdfs.length) return toast("Hanya file PDF atau gambar JPG/PNG yang bisa dibuka.", true);
   if (!S.pdf) return openPaths(pdfs);
   if (target.overSidebar) return insertFiles(pdfs, target.idx);
-  const names = pdfs.length === 1 ? pdfs[0].split("/").pop() : `${pdfs.length} file PDF`;
+  const names = pdfs.length === 1 ? pdfs[0].split(/[\\/]/).pop() : `${pdfs.length} file PDF`;
   const choice = await choose({
     title: `Tambahkan ${names}?`,
     message: "Pilih apa yang ingin dilakukan dengan file ini.",
@@ -2927,6 +2935,11 @@ renderDraftList();
 // "Open with PDFee" from the file manager passes the PDF path as an argument.
 // Until we know whether a file was passed, the start screen stays hidden, so opening a PDF
 // from the file manager goes straight to the document instead of flashing the start screen.
+// macOS: files opened from Finder while PDFee is already running.
+listen("files-opened", async () => {
+  const files = await invoke("opened_files");
+  if (files.length) openPaths(files);
+}).catch(() => {});
 invoke("initial_files")
   .then(async (files) => { if (files.length) await openPaths(files); })
   .catch(() => {})

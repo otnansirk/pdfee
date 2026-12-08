@@ -2,6 +2,8 @@
 name = "pdfee"
 version = "1.1.1"
 description = "Local, offline PDF editor"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/otnansirk/pdfee"
 edition = "2021"
 
 [lib]

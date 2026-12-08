@@ -2,10 +2,12 @@
   "name": "pdfee",
   "private": true,
   "version": "1.1.1",
+  "license": "GPL-3.0-or-later",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "test:smoke": "cargo build --release --example pdf_cli --manifest-path src-tauri/Cargo.toml && node tests/smoke.mjs smoke-out",
     "tauri": "tauri",
     "postinstall": "node scripts/copy-pdfjs-assets.mjs"
   },

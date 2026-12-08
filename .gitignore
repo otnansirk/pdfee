@@ -4,3 +4,4 @@ public/pdfjs/
 src-tauri/target/
 src-tauri/gen/
 *.pdf.part
+smoke-out/

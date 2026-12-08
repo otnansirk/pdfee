@@ -213,20 +213,34 @@ fn existing_paths(paths: Vec<String>) -> Vec<String> {
 }
 
 /// PDF paths passed on the command line ("Open with PDFee" from the file manager).
+/// Linux and Windows pass them as program arguments; macOS sends them as an "open files"
+/// event instead (see `run`), which may arrive before the page is ready, so those wait here.
 #[tauri::command]
-fn initial_files() -> Vec<String> {
-    std::env::args()
+fn initial_files(opened: tauri::State<'_, OpenedFiles>) -> Vec<String> {
+    let mut files: Vec<String> = std::env::args()
         .skip(1)
         .map(|a| a.strip_prefix("file://").map(|p| percent_decode(p).unwrap_or(p.to_string())).unwrap_or(a))
         .filter(|a| {
             let p = Path::new(a);
             is_pdf(p) && p.is_file()
         })
-        .collect()
+        .collect();
+    files.extend(opened_files(opened));
+    files
+}
+
+/// Files macOS asked us to open while the app was already running (Finder: Open With).
+#[derive(Default)]
+struct OpenedFiles(std::sync::Mutex<Vec<String>>);
+
+#[tauri::command]
+fn opened_files(opened: tauri::State<'_, OpenedFiles>) -> Vec<String> {
+    opened.0.lock().map(|mut v| std::mem::take(&mut *v)).unwrap_or_default()
 }
 
 /// The app used to be called DocsEditor: move its data folder (saved signatures live in the
 /// webview's local storage there) to the new name, once.
+#[cfg(target_os = "linux")]
 fn migrate_old_data() {
     let base = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
@@ -241,10 +255,34 @@ fn migrate_old_data() {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "linux")]
     migrate_old_data();
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![read_file, prepare_pdf, redact_pdf, compress_pdf, write_file, initial_files, draft_write, draft_read, draft_list, draft_delete, protect_pdf, read_image, existing_paths])
-        .run(tauri::generate_context!())
+        .manage(OpenedFiles::default())
+        .invoke_handler(tauri::generate_handler![
+            read_file, prepare_pdf, redact_pdf, compress_pdf, write_file, initial_files, opened_files,
+            draft_write, draft_read, draft_list, draft_delete, protect_pdf, read_image, existing_paths
+        ])
+        .build(tauri::generate_context!())
         .expect("error while running PDFee");
+    app.run(|_app, _event| {
+        // macOS: Finder "Open With" / double-click delivers the files as an event.
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        if let tauri::RunEvent::Opened { urls } = _event {
+            use tauri::{Emitter, Manager};
+            let paths: Vec<String> = urls
+                .iter()
+                .filter_map(|u| u.to_file_path().ok())
+                .filter(|p| is_pdf(p))
+                .map(|p| p.to_string_lossy().to_string())
+                .collect();
+            if !paths.is_empty() {
+                if let Ok(mut v) = _app.state::<OpenedFiles>().0.lock() {
+                    v.extend(paths);
+                }
+                let _ = _app.emit("files-opened", ());
+            }
+        }
+    });
 }

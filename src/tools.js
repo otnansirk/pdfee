@@ -337,6 +337,37 @@ export function splitDialog(total) {
 // ---------------------------------------------------------------------------
 // Password
 // ---------------------------------------------------------------------------
+const CREDITS = [
+  ["pdf.js", "Mozilla", "Apache-2.0"],
+  ["pdf-lib", "Andrew Dillon", "MIT"],
+  ["fontkit", "Devon Govett dkk.", "MIT"],
+  ["lopdf", "J-F-Liu dkk.", "MIT"],
+  ["image (Rust)", "PistonDevelopers", "MIT / Apache-2.0"],
+  ["Tauri", "Tauri Programme", "MIT / Apache-2.0"],
+  ["DejaVu fonts", "DejaVu team", "Bitstream Vera / Public domain"],
+];
+
+/** "Tentang PDFee": version, privacy promise, license and the libraries we ship. */
+export function aboutDialog(version) {
+  return modal({
+    icon: "logo",
+    title: "PDFee — PDF Easy Editor",
+    sub: `Versi ${version}`,
+    okLabel: "Tutup",
+    body: `
+      <p class="about-lead">Edit PDF sepenuhnya di komputer ini. Tidak ada dokumen yang dikirim ke server mana pun —
+        aplikasi ini bahkan tidak punya akses internet.</p>
+      <p class="about-meta">Perangkat lunak bebas, lisensi <b>GPL-3.0-or-later</b>.<br>
+        Kode sumber: <code>github.com/otnansirk/pdfee</code></p>
+      <h4 class="about-h">Dibangun dengan</h4>
+      <table class="about-credits">${CREDITS.map(([n, a, l]) => `
+        <tr><td><b>${n}</b></td><td>${a}</td><td>${l}</td></tr>`).join("")}
+      </table>`,
+  }, (form) => {
+    form.querySelector('[data-act="cancel"]').style.display = "none";
+  });
+}
+
 export function protectDialog() {
   const body = `
     <div class="tool-fields">

@@ -1,0 +1,19 @@
+{
+  "productName": "PDFee",
+  "bundle": {
+    "targets": [
+      "nsis",
+      "msi"
+    ],
+    "windows": {
+      "nsis": {
+        "languages": [
+          "English",
+          "Indonesian"
+        ],
+        "displayLanguageSelector": false,
+        "installMode": "currentUser"
+      }
+    }
+  }
+}
