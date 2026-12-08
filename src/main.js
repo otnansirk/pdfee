@@ -159,6 +159,7 @@ function setDirty(v) {
   fn.classList.toggle("dirty", v && !!S.pdf);
   document.title = `${v ? "● " : ""}${S.name ? `${S.name} — ` : ""}PDFee`;
   $("#btn-save").disabled = !S.pdf;
+  $("#btn-share").disabled = !S.pdf;
   $("#btn-undo").disabled = !S.undo.length;
   $("#btn-redo").disabled = !S.redo.length;
 }
@@ -2088,13 +2089,19 @@ async function buildOutput(pageIds = null, cache = null) {
   return { bytes, replacedChars, report, coverStart };
 }
 
-/** Explain after saving what could not be done perfectly. */
-async function reportSaved(path, { replacedChars, report, coverStart }, extra = "") {
+/** What could not be done perfectly in an output (shown after saving and before sharing). */
+function outputNotes({ replacedChars, report }) {
   const notes = [];
   if (replacedChars) notes.push("beberapa karakter (mis. emoji atau aksara Asia) belum didukung dan diganti '?'");
   if (report && (report.images_unsupported || report.forms_skipped)) {
     notes.push(`${report.images_unsupported + report.forms_skipped} gambar/objek di bawah Tutup Area formatnya tidak bisa dihapus otomatis, jadi hanya tertutup kotak`);
   }
+  return notes;
+}
+
+/** Explain after saving what could not be done perfectly. */
+async function reportSaved(path, { replacedChars, report, coverStart }, extra = "") {
+  const notes = outputNotes({ replacedChars, report });
   const removedUnderBoxes = report ? report.glyphs.slice(coverStart).reduce((a, b) => a + b, 0) : 0;
   const info = (removedUnderBoxes || report?.images_redacted
     ? ` · ${removedUnderBoxes} huruf & ${report.images_redacted} gambar di bawah Tutup Area dihapus permanen`
@@ -2158,6 +2165,133 @@ async function savePdf({ pageIds = null } = {}) {
     btn.disabled = false;
   }
 }
+
+// ---------------------------------------------------------------------------
+// Bagikan (share): hand the edited PDF to WhatsApp, Telegram, email… without saving it
+// somewhere first. The PDF goes to PDFee's cache folder and is removed after 24 hours
+// (src-tauri/src/share.rs). Only the ways that work on this computer are shown.
+// ---------------------------------------------------------------------------
+let shareCaps = null;
+let shareCache = null; // { key, bytes, path, notes, at }: reused while nothing changed
+let shareRun = 0;
+
+async function prepareShare() {
+  commitEditing();
+  await removalQueue;
+  const name = S.name || "dokumen.pdf";
+  const key = `${snapshot()}|${name}`;
+  const fresh = shareCache && Date.now() - shareCache.at < 60 * 60 * 1000;
+  if (fresh && shareCache.key === key && shareCache.bytes === S.bytes) return shareCache;
+  const out = await buildOutput();
+  const path = await invoke("share_prepare", out.bytes, { headers: { "x-name": encodeURIComponent(name) } });
+  shareCache = { key, bytes: S.bytes, path, notes: outputNotes(out), at: Date.now() };
+  return shareCache;
+}
+
+function renderShareMenu(state, info = null) {
+  const item = (act, icon, title, hint, cls = "") => `
+    <button data-share="${act}" class="${cls}" ${state === "ready" ? "" : "disabled"}><i class="ico">${ICONS[icon]}</i><div><b>${title}</b><span>${hint}</span></div></button>`;
+  const items = [
+    shareCaps.native && item("native", "share", "Bagikan ke aplikasi…",
+      IS_MAC ? "AirDrop, Mail, Pesan, WhatsApp, dll." : "WhatsApp, Mail, Nearby Share, dll."),
+    item("copy", "copy", "Salin file", keys("Lalu tempel (Ctrl+V) di chat atau email")),
+    item("drag", "dragout", "Seret ke aplikasi lain", "Tahan & tarik ke jendela Telegram, Gmail, dll.", "drag-item"),
+    shareCaps.email && item("email", "mail", "Kirim lewat email", "Buka aplikasi email, PDF sudah terlampir"),
+  ].filter(Boolean).join("");
+  const warn = state === "ready" && info?.notes?.length
+    ? `<div class="share-warn"><b>Perhatian:</b> ${info.notes.join("; ")}.</div>` : "";
+  const foot = {
+    busy: `<div class="share-foot"><span class="mini-spin"></span>Menyiapkan PDF…</div>`,
+    ready: `<div class="share-foot">File sementara di komputer ini, dihapus otomatis setelah 24 jam.</div>`,
+    error: `<div class="share-foot error">Gagal menyiapkan PDF: ${String(info?.message || info).replace(/[<>&]/g, "")}</div>`,
+  }[state];
+  $("#share-menu").innerHTML = warn + items + foot;
+}
+
+async function openShareMenu() {
+  const menu = $("#share-menu");
+  if (!menu.classList.contains("hidden")) return menu.classList.add("hidden");
+  if (!S.pdf) return;
+  $("#tools-menu").classList.add("hidden");
+  shareCaps ??= await invoke("share_caps").catch(() => ({ native: false, email: false }));
+  const run = ++shareRun;
+  renderShareMenu("busy");
+  menu.classList.remove("hidden");
+  try {
+    const ready = await prepareShare();
+    if (run === shareRun) renderShareMenu("ready", ready);
+  } catch (e) {
+    console.error(e);
+    if (run === shareRun) renderShareMenu("error", /encrypt/i.test(String(e)) ? "PDF ini terenkripsi" : e);
+  }
+}
+
+const closeShareMenu = () => { shareRun++; $("#share-menu").classList.add("hidden"); };
+
+async function shareAction(act) {
+  const path = shareCache?.path;
+  if (!path) return;
+  const name = path.split(/[\\/]/).pop();
+  if (act === "native") {
+    closeShareMenu();
+    const r = $("#btn-share").getBoundingClientRect();
+    // macOS draws the picker in the (flipped) web view: "top" there means just below this point.
+    invoke("plugin:sharekit|share_file", {
+      url: path, mimeType: "application/pdf", title: name,
+      position: { x: r.left + r.width / 2, y: r.bottom, preferredEdge: "top" },
+    }).catch((e) => {
+      if (!/cancel/i.test(String(e))) toast("Jendela Bagikan tidak bisa dibuka. Coba “Salin file”.", true, 5000);
+    });
+  } else if (act === "copy") {
+    closeShareMenu();
+    try {
+      await invoke("share_copy", { path });
+      toast(`${name} disalin. Buka chat atau email, lalu tekan Ctrl+V.`, false, 6000);
+    } catch (e) {
+      console.error(e);
+      toast("Tidak bisa menyalin file. Coba “Seret ke aplikasi lain”.", true, 5000);
+    }
+  } else if (act === "email") {
+    closeShareMenu();
+    try {
+      await invoke("share_email", { path });
+      toast("Membuka aplikasi email…", false, 3000);
+    } catch (e) {
+      console.error(e);
+      toast("Aplikasi email tidak bisa dibuka. Coba “Salin file”.", true, 5000);
+    }
+  } else if (act === "drag") {
+    toast("Tahan item ini, lalu tarik ke jendela aplikasi tujuan.", false, 4000);
+  }
+}
+
+$("#btn-share").addEventListener("click", (e) => { e.stopPropagation(); openShareMenu(); });
+$("#share-menu").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-share]");
+  if (b && !b.disabled && !dragOut.started) shareAction(b.dataset.share);
+});
+// Drag out: start the system drag once the pointer moves with the button held down
+// (a plain click shows a hint instead).
+const dragOut = { x: 0, y: 0, armed: false, started: false };
+$("#share-menu").addEventListener("pointerdown", (e) => {
+  const b = e.target.closest('[data-share="drag"]');
+  Object.assign(dragOut, { x: e.clientX, y: e.clientY, armed: !!b && !b.disabled && e.button === 0, started: false });
+});
+$("#share-menu").addEventListener("pointermove", (e) => {
+  if (!dragOut.armed || !(e.buttons & 1) || Math.hypot(e.clientX - dragOut.x, e.clientY - dragOut.y) < 5) return;
+  dragOut.armed = false;
+  dragOut.started = true;
+  invoke("share_drag", { path: shareCache.path })
+    .then(() => setTimeout(closeShareMenu, 300))
+    .catch((err) => {
+      console.error(err);
+      toast("Tidak bisa menyeret file. Coba “Salin file”.", true, 5000);
+    });
+});
+document.addEventListener("pointerup", () => {
+  dragOut.armed = false;
+  setTimeout(() => (dragOut.started = false), 0);
+});
 
 // ---------------------------------------------------------------------------
 // Compress (Kompres PDF): offline, see src-tauri/src/compress.rs
@@ -2625,6 +2759,7 @@ $("#tools-menu").addEventListener("click", (e) => {
 });
 document.addEventListener("pointerdown", (e) => {
   if (!e.target.closest(".tools-wrap")) $("#tools-menu").classList.add("hidden");
+  if (!e.target.closest(".share-wrap") && !$("#share-menu").classList.contains("hidden")) closeShareMenu();
 });
 $("#btn-images-empty").addEventListener("click", () => imagesToPdf());
 

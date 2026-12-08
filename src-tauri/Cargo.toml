@@ -21,6 +21,18 @@ serde = { version = "1", features = ["derive"] }
 lopdf = "0.48.0"
 serde_json = "1.0.157"
 image = { version = "0.25.10", default-features = false, features = ["jpeg"] }
+# Share (Bagikan): the system share window on Windows/macOS.
+tauri-plugin-sharekit = "=0.4.0-rc.8"
+# Share: drag the edited PDF out of PDFee into another app. Vendored, see vendor/drag/Cargo.toml.
+drag = { path = "vendor/drag" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Share: put the file on the clipboard through GTK (works on Wayland and X11).
+gtk = "0.19"
+
+[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
+# Share: put the file on the clipboard on Windows/macOS.
+clipboard-rs = "0.3.6"
 
 [profile.release]
 codegen-units = 1

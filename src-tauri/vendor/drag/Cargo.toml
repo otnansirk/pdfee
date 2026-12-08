@@ -1,0 +1,41 @@
+# Vendored copy of the `drag` crate 2.1.1 by CrabNebula Ltd. (MIT OR Apache-2.0),
+# https://github.com/crabnebula-dev/drag-rs
+#
+# Changes for PDFee:
+#   - Linux: uses gtk/gdk 0.19 (the version Tauri 2.13 uses) instead of 0.18; the upstream
+#     version would force Tauri back to an older release.
+#   - Linux: file paths are turned into proper file:// URIs (spaces and other characters
+#     percent-encoded), so files like "Surat Kontrak.pdf" can be dragged.
+#   - Dev-dependencies (examples) removed.
+[package]
+name = "drag"
+version = "2.1.1"
+description = "Start a drag operation out of a window"
+authors = ["CrabNebula Ltd."]
+edition = "2021"
+license = "Apache-2.0 OR MIT"
+publish = false
+
+[dependencies]
+raw-window-handle = "0.6"
+thiserror = "2"
+log = "0.4"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.4"
+objc2-foundation = { version = "0.3", features = ["std", "NSGeometry", "NSString", "NSURL", "NSData", "NSArray", "NSDictionary", "NSEnumerator", "NSObject"] }
+objc2-app-kit = { version = "0.3", features = ["std", "NSEvent", "NSImage", "NSPasteboard", "NSDragging", "NSDraggingItem", "NSDraggingSession", "NSView", "NSWindow", "NSApplication"] }
+core-graphics = "0.24.0"
+
+[target.'cfg(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))'.dependencies]
+gtk = "0.19"
+gdk = "0.19"
+gdkx11 = "0.19"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+dunce = "1.0.5"
+windows-core = "0.58"
+windows = { version = "0.52", features = ["implement", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Ole", "Win32_System_Memory", "Win32_System_SystemServices", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Imaging"] }
+
+[features]
+serde = []

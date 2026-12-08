@@ -1,6 +1,7 @@
 pub mod compress;
 pub mod drafts;
 pub mod redact;
+pub mod share;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -206,6 +207,49 @@ fn read_image(path: String) -> Result<Response, String> {
     fs::read(&p).map(Response::new).map_err(|e| e.to_string())
 }
 
+// ---------------------------------------------------------------------------
+// Share (Bagikan), see share.rs
+// ---------------------------------------------------------------------------
+/// Write the edited PDF for sharing (header `x-name`: document name; body: PDF).
+/// Returns the path of the copy in PDFee's cache folder.
+#[tauri::command]
+async fn share_prepare(app: tauri::AppHandle, request: Request<'_>) -> Result<String, String> {
+    let name = header(&request, "x-name")?;
+    let data = body(&request)?;
+    if !data.starts_with(b"%PDF-") {
+        return Err("data bukan PDF".into());
+    }
+    let data = data.to_vec();
+    tauri::async_runtime::spawn_blocking(move || {
+        let clean = redact::finalize(&data)?;
+        share::prepare(&app, &name, &clean)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn share_caps() -> share::Caps {
+    share::caps()
+}
+
+#[tauri::command]
+async fn share_copy(app: tauri::AppHandle, path: String) -> Result<(), String> {
+    let p = share::check(&app, &path)?;
+    tauri::async_runtime::spawn_blocking(move || share::copy(&app, p)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn share_drag(app: tauri::AppHandle, window: tauri::Window, path: String) -> Result<(), String> {
+    let p = share::check(&app, &path)?;
+    tauri::async_runtime::spawn_blocking(move || share::drag(window, p)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn share_email(app: tauri::AppHandle, path: String) -> Result<(), String> {
+    share::email(&share::check(&app, &path)?)
+}
+
 /// Which of these paths already exist (to ask before overwriting split files).
 #[tauri::command]
 fn existing_paths(paths: Vec<String>) -> Vec<String> {
@@ -259,10 +303,18 @@ pub fn run() {
     migrate_old_data();
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_sharekit::init())
+        .setup(|app| {
+            // Shared copies older than 24 hours are removed (see share.rs).
+            let handle = app.handle().clone();
+            std::thread::spawn(move || share::cleanup(&handle));
+            Ok(())
+        })
         .manage(OpenedFiles::default())
         .invoke_handler(tauri::generate_handler![
             read_file, prepare_pdf, redact_pdf, compress_pdf, write_file, initial_files, opened_files,
-            draft_write, draft_read, draft_list, draft_delete, protect_pdf, read_image, existing_paths
+            draft_write, draft_read, draft_list, draft_delete, protect_pdf, read_image, existing_paths,
+            share_prepare, share_caps, share_copy, share_drag, share_email
         ])
         .build(tauri::generate_context!())
         .expect("error while running PDFee");

@@ -1,0 +1,269 @@
+//! Share (Bagikan): hand the edited PDF straight to another app (WhatsApp, Telegram, email, …)
+//! without the user saving it somewhere first.
+//!
+//! The other app reads from a file, so the PDF is written to PDFee's own cache folder
+//! (`<cache>/share/<random>/<name>.pdf`, readable only by this user) and removed after
+//! 24 hours — long enough for a chat app to finish sending, short enough not to fill the disk.
+//! PDFee itself still never talks to the network: the app the user picks does the sending.
+//!
+//! Ways to share, each only offered where it works (see `caps`):
+//!   - the system share window (Windows, macOS)           → tauri-plugin-sharekit
+//!   - copy the file, paste it in a chat/email (all)       → GTK clipboard / clipboard-rs
+//!   - drag the file into another app (all)                → vendor/drag
+//!   - open the email app with the PDF attached (Linux)    → xdg-email
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+use tauri::Manager;
+
+const KEEP_FOR: Duration = Duration::from_secs(24 * 60 * 60);
+
+fn root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    Ok(app.path().app_cache_dir().map_err(|e| e.to_string())?.join("share"))
+}
+
+fn private_dir(d: &Path) -> Result<(), String> {
+    fs::create_dir_all(d).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(d, fs::Permissions::from_mode(0o700));
+    }
+    Ok(())
+}
+
+/// A file name that is safe on every system and still recognizable for the receiver.
+fn clean_name(name: &str) -> String {
+    let base = Path::new(name)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .trim_end_matches(|c: char| c == '.' || c.is_whitespace());
+    let stem = base.strip_suffix(".pdf").or_else(|| base.strip_suffix(".PDF")).unwrap_or(base);
+    let mut s: String = stem
+        .chars()
+        .map(|c| if c.is_control() || "/\\:*?\"<>|".contains(c) { '_' } else { c })
+        .collect();
+    s = s.trim().trim_start_matches('.').to_string();
+    if s.chars().count() > 120 {
+        s = s.chars().take(120).collect();
+    }
+    if s.is_empty() {
+        s = "dokumen".into();
+    }
+    format!("{s}.pdf")
+}
+
+/// Remove shared copies older than 24 hours (and anything left half-written).
+pub fn cleanup(app: &tauri::AppHandle) {
+    let Ok(r) = root(app) else { return };
+    let Ok(entries) = fs::read_dir(&r) else { return };
+    let now = SystemTime::now();
+    for e in entries.flatten() {
+        let old = e
+            .metadata()
+            .and_then(|m| m.modified())
+            .map(|t| now.duration_since(t).unwrap_or_default() > KEEP_FOR)
+            .unwrap_or(true);
+        if old {
+            let _ = fs::remove_dir_all(e.path());
+        }
+    }
+}
+
+/// Write the PDF for sharing and return its path. Each share gets its own folder, so the
+/// file keeps the document's own name (that is what the receiver sees).
+pub fn prepare(app: &tauri::AppHandle, name: &str, pdf: &[u8]) -> Result<String, String> {
+    cleanup(app);
+    let r = root(app)?;
+    private_dir(&r)?;
+    let mut id = [0u8; 8];
+    getrandom::fill(&mut id).map_err(|e| e.to_string())?;
+    let dir = r.join(id.iter().map(|b| format!("{b:02x}")).collect::<String>());
+    private_dir(&dir)?;
+    let path = dir.join(clean_name(name));
+    crate::drafts::write(&path, pdf)?;
+    Ok(path.to_string_lossy().to_string())
+}
+
+/// Only paths that `prepare` made may be shared, copied or dragged.
+pub fn check(app: &tauri::AppHandle, path: &str) -> Result<PathBuf, String> {
+    let p = fs::canonicalize(path).map_err(|_| "file bagikan tidak ditemukan, coba lagi".to_string())?;
+    let r = fs::canonicalize(root(app)?).map_err(|e| e.to_string())?;
+    if !p.starts_with(&r) || !p.is_file() {
+        return Err("file bagikan tidak valid".into());
+    }
+    Ok(p)
+}
+
+// ---------------------------------------------------------------------------
+// What this computer supports
+// ---------------------------------------------------------------------------
+#[derive(serde::Serialize)]
+pub struct Caps {
+    /// System share window (Windows 10+/macOS).
+    pub native: bool,
+    /// An email app that can take an attachment (Linux; elsewhere the share window has Mail).
+    pub email: bool,
+}
+
+pub fn caps() -> Caps {
+    Caps { native: cfg!(any(target_os = "windows", target_os = "macos")), email: email_app().is_some() }
+}
+
+/// The default mail app, if it is one that `xdg-email --attach` really attaches files to.
+/// (A browser/webmail handler would silently drop the attachment, so it is not offered.)
+#[cfg(target_os = "linux")]
+fn email_app() -> Option<String> {
+    let out = std::process::Command::new("xdg-mime")
+        .args(["query", "default", "x-scheme-handler/mailto"])
+        .output()
+        .ok()?;
+    let desktop = String::from_utf8_lossy(&out.stdout).trim().to_lowercase();
+    let known = ["thunderbird", "evolution", "kmail", "kontact", "icedove"];
+    if known.iter().any(|k| desktop.contains(k)) && which("xdg-email") {
+        Some(desktop)
+    } else {
+        None
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn email_app() -> Option<String> {
+    None
+}
+
+#[cfg(target_os = "linux")]
+fn which(cmd: &str) -> bool {
+    std::env::var_os("PATH")
+        .map(|paths| std::env::split_paths(&paths).any(|d| d.join(cmd).is_file()))
+        .unwrap_or(false)
+}
+
+/// Open the email app with a new message that already has the PDF attached.
+#[cfg(target_os = "linux")]
+pub fn email(path: &Path) -> Result<(), String> {
+    email_app().ok_or("aplikasi email tidak ditemukan")?;
+    let subject = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    std::process::Command::new("xdg-email")
+        .arg("--subject")
+        .arg(subject)
+        .arg("--attach")
+        .arg(path)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn email(_path: &Path) -> Result<(), String> {
+    Err("tidak didukung".into())
+}
+
+// ---------------------------------------------------------------------------
+// Copy the file to the clipboard
+// ---------------------------------------------------------------------------
+/// Linux: through GTK, like a file manager does, so pasting works on Wayland and X11 in
+/// Telegram, file managers, browsers (Gmail, WhatsApp Web), …
+#[cfg(target_os = "linux")]
+pub fn copy(app: &tauri::AppHandle, path: PathBuf) -> Result<(), String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.run_on_main_thread(move || {
+        let _ = tx.send(gtk_copy_files(&[path]));
+    })
+    .map_err(|e| e.to_string())?;
+    rx.recv().map_err(|e| e.to_string())?
+}
+
+/// Put files on the GTK clipboard. Must run on the GTK main thread.
+#[cfg(target_os = "linux")]
+pub fn gtk_copy_files(paths: &[PathBuf]) -> Result<(), String> {
+    use gtk::{TargetEntry, TargetFlags};
+    let uris = paths
+        .iter()
+        .map(|p| gtk::glib::filename_to_uri(p, None).map(|u| u.to_string()))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    let clip = gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD);
+    let targets = [
+        TargetEntry::new("x-special/gnome-copied-files", TargetFlags::empty(), 0),
+        TargetEntry::new("text/uri-list", TargetFlags::empty(), 1),
+    ];
+    let ok = clip.set_with_data(&targets, move |_, sel, info| {
+        let data = if info == 0 {
+            format!("copy\n{}", uris.join("\n"))
+        } else {
+            uris.iter().map(|u| format!("{u}\r\n")).collect()
+        };
+        sel.set(&sel.target(), 8, data.as_bytes());
+    });
+    if !ok {
+        return Err("clipboard tidak bisa dipakai".into());
+    }
+    // Let a clipboard manager keep it after PDFee is closed (not wrapped by gtk-rs).
+    use gtk::glib::translate::ToGlibPtr;
+    unsafe { gtk::ffi::gtk_clipboard_set_can_store(clip.to_glib_none().0, std::ptr::null(), 0) };
+    Ok(())
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+pub fn copy(_app: &tauri::AppHandle, path: PathBuf) -> Result<(), String> {
+    use clipboard_rs::{Clipboard, ClipboardContext};
+    let ctx = ClipboardContext::new().map_err(|e| e.to_string())?;
+    ctx.set_files(vec![path.to_string_lossy().to_string()]).map_err(|e| e.to_string())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+pub fn copy(_app: &tauri::AppHandle, _path: PathBuf) -> Result<(), String> {
+    Err("tidak didukung".into())
+}
+
+// ---------------------------------------------------------------------------
+// Drag the file out of PDFee
+// ---------------------------------------------------------------------------
+/// Start an OS drag of the file. Called while the mouse button is held down on the
+/// "Seret" item; the user then drops it on Telegram, a Gmail window, the desktop, …
+pub fn drag(window: tauri::Window, path: PathBuf) -> Result<(), String> {
+    const ICON: &[u8] = include_bytes!("../icons/64x64.png");
+    let app = window.app_handle().clone();
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.run_on_main_thread(move || {
+        #[cfg(target_os = "linux")]
+        let target = window.gtk_window();
+        #[cfg(not(target_os = "linux"))]
+        let target = tauri::Result::Ok(window.clone());
+        let r = match target {
+            Ok(w) => drag::start_drag(
+                &w,
+                drag::DragItem::Files(vec![path]),
+                drag::Image::Raw(ICON.to_vec()),
+                |_, _| {},
+                drag::Options::default(),
+            )
+            .map_err(|e| e.to_string()),
+            Err(e) => Err(e.to_string()),
+        };
+        let _ = tx.send(r);
+    })
+    .map_err(|e| e.to_string())?;
+    rx.recv().map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clean_name;
+
+    #[test]
+    fn names_are_safe_and_keep_the_document_name() {
+        assert_eq!(clean_name("Surat Kontrak.pdf"), "Surat Kontrak.pdf");
+        assert_eq!(clean_name("laporan"), "laporan.pdf");
+        assert_eq!(clean_name("SCAN.PDF"), "SCAN.pdf");
+        assert_eq!(clean_name("../../etc/passwd"), "passwd.pdf");
+        assert_eq!(clean_name("a:b*c?.pdf"), "a_b_c_.pdf");
+        assert_eq!(clean_name(".hidden.pdf"), "hidden.pdf");
+        assert_eq!(clean_name(""), "dokumen.pdf");
+        assert_eq!(clean_name("..."), "dokumen.pdf");
+        assert_eq!(clean_name(&"x".repeat(300)).chars().count(), 124);
+    }
+}

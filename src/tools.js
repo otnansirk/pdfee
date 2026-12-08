@@ -344,6 +344,9 @@ const CREDITS = [
   ["lopdf", "J-F-Liu dkk.", "MIT"],
   ["image (Rust)", "PistonDevelopers", "MIT / Apache-2.0"],
   ["Tauri", "Tauri Programme", "MIT / Apache-2.0"],
+  ["drag", "CrabNebula", "MIT / Apache-2.0"],
+  ["tauri-plugin-sharekit", "Choochmeque", "MIT"],
+  ["clipboard-rs", "ChurchTao", "MIT"],
   ["DejaVu fonts", "DejaVu team", "Bitstream Vera / Public domain"],
 ];
 

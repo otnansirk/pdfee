@@ -457,7 +457,7 @@ body.dragover-side #sidebar { background: var(--drop-soft); }
 .stamp-hint svg { width: 13px; height: 13px; flex: none; }
 .ctxbar .swatches[data-swatch] button[style*="--c:#fff"] { box-shadow: 0 0 0 1px var(--line-strong); }
 @media (max-width: 1680px) { :is(.toolpill > button, .stamp-wrap > button) kbd.key { display: none; } }
-@media (max-width: 1500px) { #btn-open span, #btn-tools > span, #btn-tools .chev { display: none; } #btn-open, #btn-tools { padding: 7px 9px; } }
+@media (max-width: 1500px) { #btn-open span, #btn-tools > span, #btn-tools .chev, #btn-share span { display: none; } #btn-open, #btn-tools, #btn-share { padding: 7px 9px; } }
 @media (max-width: 1380px) { :is(.toolpill > button, .stamp-wrap > button) span, :is(.toolpill > button, .stamp-wrap > button) kbd.key { display: none; } :is(.toolpill > button, .stamp-wrap > button) { padding: 7px 9px; } }
 
 /* ---------- Rotate from the corners ---------- */
@@ -697,3 +697,13 @@ html.no-anim, html.no-anim *, html.no-anim *::before, html.no-anim *::after { tr
 .about-credits td:first-child { white-space: nowrap; }
 .about-credits td:nth-child(2) { color: var(--text-2); }
 .about-credits td:last-child { text-align: right; white-space: nowrap; padding-right: 0; }
+
+/* ---- Bagikan (share) ---- */
+.share-wrap { position: relative; display: flex; }
+.share-menu { width: 310px; }
+.share-menu .drag-item { cursor: grab; }
+.share-menu .drag-item:active { cursor: grabbing; }
+.share-foot { display: flex; align-items: center; gap: 8px; margin: 4px 6px 2px; padding: 8px 4px 2px; border-top: 1px solid var(--line); font-size: 12px; color: var(--text-3); line-height: 1.4; }
+.share-foot.error { color: var(--accent); }
+.share-warn { margin: 2px 6px 6px; padding: 8px 10px; border-radius: 8px; background: var(--accent-soft); color: var(--text); font-size: 12px; line-height: 1.45; }
+.mini-spin { flex: none; width: 13px; height: 13px; border-radius: 50%; border: 2px solid var(--line-strong); border-top-color: var(--accent); animation: spin .8s linear infinite; }

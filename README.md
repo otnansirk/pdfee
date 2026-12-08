@@ -18,6 +18,7 @@ di komputer Anda, tanpa koneksi internet, jadi dokumen yang rahasia tetap aman.
 - Simpan dengan password (enkripsi AES-256)
 - Gambar (JPG/PNG) ke PDF
 - Cari teks (Ctrl+F / ⌘F)
+- **Bagikan** langsung ke WhatsApp, Telegram, email, dll. tanpa menyimpan file dulu
 - Draft otomatis: pekerjaan yang belum disimpan bisa dilanjutkan nanti
 - Mode gelap
 
@@ -66,6 +67,8 @@ xattr -dr com.apple.quarantine /Applications/PDFee.app
 - File asli tidak pernah diubah; hasil edit selalu disimpan sebagai file baru.
 - Draft otomatis disimpan hanya di komputer Anda (folder data aplikasi, hanya bisa dibaca akun Anda).
   PDF yang dikunci password tidak pernah dibuat draft-nya.
+- **Bagikan** tidak mengirim apa pun sendiri: PDF diserahkan ke aplikasi yang Anda pilih (WhatsApp, Telegram,
+  email…). Salinan sementaranya ada di folder cache PDFee dan dihapus otomatis setelah 24 jam.
 
 ## Build dari kode sumber
 
@@ -83,7 +86,7 @@ npm run test:smoke     # tes inti (export, sensor, kompres, password)
 
 PDFee adalah perangkat lunak bebas berlisensi [GPL-3.0-or-later](LICENSE).
 Dibangun dengan pdf.js (Apache-2.0), pdf-lib dan fontkit (MIT), lopdf (MIT), image (MIT/Apache-2.0),
-Tauri (MIT/Apache-2.0), dan font DejaVu (lisensi Bitstream Vera / public domain).
+Tauri (MIT/Apache-2.0), drag (MIT/Apache-2.0), tauri-plugin-sharekit (MIT), clipboard-rs (MIT), dan font DejaVu (lisensi Bitstream Vera / public domain).
 
 ---
 
@@ -96,7 +99,8 @@ computer with no internet connection, so confidential documents stay private.
 **Features:** add and edit text, freehand drawing, highlighter, stamps and signatures; **true redaction**
 (content under the box is removed from the file, not just covered); fill PDF forms; rotate, reorder,
 delete, merge and extract pages; compress (3 levels); watermark and page numbers; split; save with a
-password (AES-256); images to PDF; text search; automatic drafts; dark mode.
+password (AES-256); images to PDF; text search; **share** straight to WhatsApp, Telegram, email… without
+saving a file first; automatic drafts; dark mode.
 
 ### Download
 
@@ -126,4 +130,5 @@ Run `npm ci`, then `npm run tauri dev` or `npm run tauri build`. `npm run test:s
 ### License
 
 [GPL-3.0-or-later](LICENSE). Third-party components: pdf.js (Apache-2.0), pdf-lib and fontkit (MIT),
-lopdf (MIT), image (MIT/Apache-2.0), Tauri (MIT/Apache-2.0), DejaVu fonts (Bitstream Vera / public domain).
+lopdf (MIT), image (MIT/Apache-2.0), Tauri (MIT/Apache-2.0), drag (MIT/Apache-2.0), tauri-plugin-sharekit (MIT),
+clipboard-rs (MIT), DejaVu fonts (Bitstream Vera / public domain).
