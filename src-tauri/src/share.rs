@@ -4,9 +4,10 @@
 //! The other app reads from a file, so the PDF is written to `<folder>/<random>/<name>.pdf`
 //! (readable only by this user) and removed after 24 hours — long enough for a chat app to
 //! finish sending, short enough not to fill the disk. The folder is PDFee's cache folder on
-//! Windows/macOS; on Linux it is `~/Downloads/PDFee Desktop`, because apps installed as
-//! Snap or Flatpak (e.g. Telegram) may not read hidden folders like ~/.cache, while every one
-//! of them may read the Downloads folder. It disappears again once it is empty.
+//! Windows/macOS; on Linux it is `~/Downloads/PDFee Desktop/.cache`, because apps installed as
+//! Snap or Flatpak (e.g. Telegram) may not read hidden folders right in the home folder like
+//! ~/.cache, while every one of them may read the Downloads folder, hidden subfolders included.
+//! Both folders disappear again once they are empty.
 //! PDFee itself still never talks to the network: the app the user picks does the sending.
 //!
 //! Ways to share, each only offered where it works (see `caps`):
@@ -29,7 +30,7 @@ fn cache_root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 #[cfg(target_os = "linux")]
 fn root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     match app.path().download_dir() {
-        Ok(d) if d.is_dir() => Ok(d.join("PDFee Desktop")),
+        Ok(d) if d.is_dir() => Ok(d.join("PDFee Desktop").join(".cache")),
         _ => cache_root(app),
     }
 }
@@ -104,6 +105,10 @@ fn clean_root(r: &Path) {
         }
     }
     let _ = fs::remove_dir(r); // only succeeds when empty
+    // ~/Downloads/PDFee Desktop goes too once nothing else is in it.
+    if let Some(parent) = r.parent().filter(|p| p.ends_with("PDFee Desktop")) {
+        let _ = fs::remove_dir(parent);
+    }
 }
 
 /// Write the PDF for sharing and return its path. Each share gets its own folder, so the

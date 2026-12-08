@@ -2114,7 +2114,13 @@ async function reportSaved(path, { replacedChars, report, coverStart }, extra = 
   }
 }
 
-async function pickSavePath(defaultPath) {
+/** The save dialog starts in Downloads/PDFee Desktop on every system. */
+const saveDir = () => invoke("save_dir").catch(() => null);
+
+async function pickSavePath(suggested) {
+  const name = suggested.split(/[\\/]/).pop();
+  const dir = await saveDir();
+  const defaultPath = dir ? joinPath(dir, name) : suggested;
   const target = await saveDialog({ defaultPath, filters: [{ name: "PDF", extensions: ["pdf"] }] });
   if (!target) return null;
   const path = /\.pdf$/i.test(target) ? target : `${target}.pdf`;
@@ -2504,7 +2510,7 @@ async function splitPdf() {
   await removalQueue;
   const ranges = await splitDialog(S.pages.length);
   if (!ranges) return;
-  const dir = await openDialog({ directory: true, title: "Pilih folder untuk menyimpan hasil pisah", defaultPath: S.path ? dirname(S.path) : undefined });
+  const dir = await openDialog({ directory: true, title: "Pilih folder untuk menyimpan hasil pisah", defaultPath: (await saveDir()) ?? (S.path ? dirname(S.path) : undefined) });
   if (!dir || Array.isArray(dir)) return;
   const files = ranges.map(([a, b]) => ({ a, b, path: joinPath(dir, `${baseName()}-hal-${a === b ? a : `${a}-${b}`}.pdf`) }));
   const exist = await invoke("existing_paths", { paths: files.map((f) => f.path) });

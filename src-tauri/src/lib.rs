@@ -275,6 +275,15 @@ fn share_email(app: tauri::AppHandle, path: String) -> Result<(), String> {
     share::email(&share::check(&app, &path)?)
 }
 
+/// Where saving starts on every system: Downloads/PDFee Desktop (made if missing).
+#[tauri::command]
+fn save_dir(app: tauri::AppHandle) -> Result<String, String> {
+    use tauri::Manager;
+    let d = app.path().download_dir().map_err(|e| e.to_string())?.join("PDFee Desktop");
+    fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+    Ok(d.to_string_lossy().to_string())
+}
+
 /// Which of these paths already exist (to ask before overwriting split files).
 #[tauri::command]
 fn existing_paths(paths: Vec<String>) -> Vec<String> {
@@ -340,7 +349,7 @@ pub fn run() {
             read_file, prepare_pdf, redact_pdf, compress_pdf, write_file, initial_files, opened_files,
             draft_write, draft_read, draft_list, draft_delete, protect_pdf, read_image, existing_paths,
             share_prepare, share_caps, share_copy, share_drag, share_email,
-            stamp_save, stamp_list, stamp_read, stamp_delete
+            stamp_save, stamp_list, stamp_read, stamp_delete, save_dir
         ])
         .build(tauri::generate_context!())
         .expect("error while running PDFee");

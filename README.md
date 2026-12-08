@@ -69,7 +69,7 @@ xattr -dr com.apple.quarantine /Applications/PDFee.app
   PDF yang dikunci password tidak pernah dibuat draft-nya.
 - **Bagikan** tidak mengirim apa pun sendiri: PDF diserahkan ke aplikasi yang Anda pilih (WhatsApp, Telegram,
   email…). Salinan sementaranya dihapus otomatis setelah 24 jam. Di Linux letaknya di
-  `~/Downloads/PDFee Desktop` supaya bisa dibaca aplikasi Snap/Flatpak seperti Telegram; di Windows/Mac
+  `~/Downloads/PDFee Desktop/.cache` supaya bisa dibaca aplikasi Snap/Flatpak seperti Telegram; di Windows/Mac
   di folder cache PDFee.
 
 ## Build dari kode sumber
