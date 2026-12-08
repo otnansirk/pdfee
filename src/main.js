@@ -11,7 +11,7 @@ import { FONTS, LINE_HEIGHT, guessFont } from "./fonts.js";
 import { ICONS, hydrateIcons } from "./icons.js";
 import { setupStampMenu, HIGHLIGHT_COLORS } from "./stamps.js";
 import { loadWidgets, makeFieldEl, syncFieldEls } from "./forms.js";
-import { watermarkDialog, pageNumberDialog, splitDialog, protectDialog, imagesDialog, aboutDialog } from "./tools.js";
+import { watermarkDialog, pageNumberDialog, splitDialog, protectDialog, imagesDialog, aboutDialog, customStampDialog } from "./tools.js";
 import { decorItems, measureCss } from "./decor.js";
 import { addImagePages } from "./images.js";
 
@@ -1057,7 +1057,7 @@ function makeObjEl(o) {
       el.innerHTML = o.rects.map((r) =>
         `<i style="left:${r.x * sx}px;top:${r.y * sy}px;width:${r.w * sx}px;height:${r.h * sy}px;background:${o.color}"></i>`).join("");
     }
-    if (o.type === "image") el.innerHTML = `<img src="${S.images[o.img]}" draggable="false" alt="" />`;
+    if (o.type === "image") el.innerHTML = `<img src="${S.images[o.img]}" draggable="false" alt="" style="opacity:${o.opacity ?? 1}" />`;
     if (o.type === "ink") {
       const sw = o.width * z * Math.min(o.w / o.w0, o.h / o.h0);
       const lines = o.strokes
@@ -1783,7 +1783,8 @@ function placePending(pageId, px, py, keepGoing = false) {
   const height = (width * p.h) / p.w;
   const o = p.make
     ? { id: newId("o"), page: pageId, ...p.make(px - width / 2, py - height / 2) }
-    : { id: newId("o"), page: pageId, type: "image", img: p.img, x: px - width / 2, y: py - height / 2, w: width, h: height };
+    : { id: newId("o"), page: pageId, type: "image", img: p.img, x: px - width / 2, y: py - height / 2, w: width, h: height,
+        ...(p.opacity != null && p.opacity < 1 ? { opacity: p.opacity } : {}) };
   S.objects.push(o);
   renderObjects(pageId);
   if (keepGoing) return;
@@ -2806,10 +2807,99 @@ bindTooltips();
 bindCtxbar();
 
 const signature = setupSignatureDialog(startPlacement);
+// ---- Stempel saya: the office's own stamps, uploaded once (src-tauri/src/stamps.rs)
+const myStamps = []; // { id, name, opacity, w, h, url }
+const toDataUrl = (bytes) => new Promise((resolve, reject) => {
+  const fr = new FileReader();
+  fr.onload = () => resolve(fr.result);
+  fr.onerror = reject;
+  fr.readAsDataURL(new Blob([bytes], { type: "image/png" }));
+});
+
+async function loadMyStamps() {
+  try {
+    for (const json of await invoke("stamp_list")) {
+      const meta = JSON.parse(json);
+      try {
+        myStamps.push({ ...meta, url: await toDataUrl(await invoke("stamp_read", { id: meta.id })) });
+      } catch (e) {
+        console.error(e);
+      }
+    }
+  } catch (e) {
+    console.error(e);
+  }
+}
+
+/** A photo or scan of a stamp, scaled to at most 1400 px. */
+async function pickStampImage() {
+  const path = await openDialog({ filters: [{ name: "Gambar", extensions: ["png", "jpg", "jpeg", "PNG", "JPG", "JPEG"] }] });
+  if (!path) return null;
+  try {
+    const bytes = new Uint8Array(await invoke("read_image", { path }));
+    const url = URL.createObjectURL(new Blob([bytes]));
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    URL.revokeObjectURL(url);
+    const k = Math.min(1, 1400 / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(img.naturalWidth * k);
+    canvas.height = Math.round(img.naturalHeight * k);
+    canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+    const name = path.split(/[\\/]/).pop().replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim();
+    return { canvas, name };
+  } catch (e) {
+    console.error(e);
+    toast("Gambar tidak bisa dibuka. Gunakan file JPG atau PNG.", true);
+    return null;
+  }
+}
+
+async function addMyStamp() {
+  if (myStamps.length >= 20) return toast("Maksimal 20 stempel. Hapus salah satu dulu (arahkan kursor, klik ×).", true, 5000);
+  const picked = await pickStampImage();
+  if (!picked) return;
+  const st = await customStampDialog(picked, { pickImage: pickStampImage });
+  if (!st) return;
+  const id = `st${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+  const meta = { name: st.name, opacity: st.opacity, w: st.w, h: st.h };
+  try {
+    const png = Uint8Array.from(atob(st.url.split(",")[1]), (c) => c.charCodeAt(0));
+    await invoke("stamp_save", png, { headers: { "x-id": id, "x-meta": encodeURIComponent(JSON.stringify(meta)) } });
+  } catch (e) {
+    console.error(e);
+    return toast(`Stempel tidak bisa disimpan: ${e}`, true, 5000);
+  }
+  const saved = { id, ...meta, url: st.url };
+  myStamps.push(saved);
+  if (S.pdf) placeMyStamp(saved);
+  else toast(`Stempel “${st.name}” tersimpan. Buka PDF untuk memakainya.`);
+}
+
+async function removeMyStamp(id) {
+  const st = myStamps.find((x) => x.id === id);
+  if (!st || !(await ask(`Hapus stempel “${st.name}”? Stempel yang sudah ditempel di dokumen tidak ikut terhapus.`, { title: "PDFee", kind: "warning" }))) return false;
+  try {
+    await invoke("stamp_delete", { id });
+  } catch (e) {
+    console.error(e);
+    toast("Stempel tidak bisa dihapus.", true);
+    return false;
+  }
+  myStamps.splice(myStamps.indexOf(st), 1);
+  return true;
+}
+
+function placeMyStamp(st) {
+  const k = Math.min(150 / st.w, 113 / st.h); // about the size of a real office stamp (≈4 cm)
+  startPlacement(st.url, st.w * k, st.h * k, { width: st.w * k, label: `stempel “${st.name}”`, opacity: st.opacity });
+}
+
 const stampMenu = setupStampMenu($("#stamp-menu"), (def) => {
   commitEditing();
   if (def.kind === "image") {
-    return startPlacement(def.url, def.width, def.height, { width: def.width, label: def.label });
+    return startPlacement(def.url, def.width, def.height, { width: def.width, label: def.label, opacity: def.opacity });
   }
   // text marks (✓ ✗ ● dates) become ordinary text objects: crisp and editable
   startPlacement(def.url, def.width, def.height, {
@@ -2820,7 +2910,8 @@ const stampMenu = setupStampMenu($("#stamp-menu"), (def) => {
       bold: def.bold, italic: false, color: def.color, w: def.width, h: def.height,
     }),
   });
-});
+}, { list: () => myStamps, add: addMyStamp, remove: removeMyStamp });
+loadMyStamps();
 $("#btn-stamp").addEventListener("click", (e) => {
   e.stopPropagation();
   if (!S.pdf) return;

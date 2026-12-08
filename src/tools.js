@@ -4,6 +4,7 @@
 import { ICONS } from "./icons.js";
 import { WM_DEFAULT, PN_DEFAULT, PN_FORMATS, decorItems, measureCss } from "./decor.js";
 import { FONTS } from "./fonts.js";
+import { removeWhite, trimToCanvas } from "./signature.js";
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -368,6 +369,110 @@ export function aboutDialog(version) {
       </table>`,
   }, (form) => {
     form.querySelector('[data-act="cancel"]').style.display = "none";
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Custom stamp (Stempel saya): upload the office's stamp once, reuse it
+// ---------------------------------------------------------------------------
+const INKS = [["", "Asli"], ["#1f4fb8", "Biru"], ["#5b2c9e", "Ungu"], ["#c0262d", "Merah"], ["#1b1f2a", "Hitam"]];
+
+/** Paint every pixel in the ink color; how dark it was decides how much ink there is. */
+function recolor(canvas, hex) {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  const ctx = canvas.getContext("2d");
+  const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+    d[i + 3] = Math.round(d[i + 3] * Math.min(1, ((255 - lum) / 255) * 1.8));
+    d[i] = r; d[i + 1] = g; d[i + 2] = b;
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+/** The uploaded picture → a clean stamp canvas (or null if nothing is left). */
+function processStamp(src, cfg) {
+  const c = document.createElement("canvas");
+  c.width = src.width;
+  c.height = src.height;
+  c.getContext("2d").drawImage(src, 0, 0);
+  if (cfg.removeBg) removeWhite(c, cfg.threshold);
+  if (cfg.ink) recolor(c, cfg.ink);
+  return trimToCanvas(c, 2);
+}
+
+/**
+ * @param {{canvas: HTMLCanvasElement, name: string}} picked the uploaded picture
+ * @param {{pickImage: () => Promise<{canvas, name}|null>}} env
+ * @returns {Promise<{name, url, w, h, opacity}|null>}
+ */
+export function customStampDialog(picked, env) {
+  let src = picked.canvas;
+  const cfg = { removeBg: true, threshold: 200, ink: "", opacity: 0.85 };
+  const body = `
+    <div class="tool-grid">
+      <div class="tool-fields">
+        <label class="fld-l">Nama stempel
+          <input name="name" maxlength="40" value="${esc(picked.name)}" placeholder="mis. Stempel PT Maju Jaya" />
+        </label>
+        <button type="button" class="ghost" data-pick>${ICONS.upload}<span>Ganti gambar…</span></button>
+        <label class="chk"><input name="removeBg" type="checkbox" checked /> Hapus latar putih / kertas</label>
+        <label class="fld-l" data-thr>Sensitivitas <span class="val" data-val="threshold"></span>
+          <input name="threshold" type="range" min="120" max="250" value="${cfg.threshold}" />
+        </label>
+        <div class="fld-l">Warna tinta ${seg("ink", INKS.map(([v, l]) => [v, v ? `<i class="ink-dot" style="--c:${v}"></i>${l}` : l]), cfg.ink)}</div>
+        <label class="fld-l">Ketebalan tinta <span class="val" data-val="opacity"></span>
+          <input name="opacity" type="range" min="0.3" max="1" step="0.05" value="${cfg.opacity}" />
+        </label>
+      </div>
+      <div class="tool-preview">
+        <div class="stamp-pv">
+          <div class="pv-lines"><i></i><i></i><i style="width:55%"></i><i></i><i style="width:70%"></i></div>
+          <img alt="" />
+        </div>
+        <p class="dlg-sub">Pratinjau di atas kertas · tersimpan di komputer ini untuk dipakai lagi</p>
+      </div>
+    </div>`;
+  return modal({
+    icon: "stamp", title: "Stempel kustom", sub: "Upload foto atau scan stempel kantor Anda",
+    body, okLabel: "Simpan & pakai", okIcon: "stamp", wide: true,
+  }, (form, { error }) => {
+    const pv = $(".stamp-pv img", form);
+    let out = null;
+    const show = () => {
+      $('[data-val="threshold"]', form).textContent = cfg.threshold;
+      $('[data-val="opacity"]', form).textContent = `${Math.round(cfg.opacity * 100)}%`;
+      $("[data-thr]", form).classList.toggle("hidden", !cfg.removeBg);
+      out = processStamp(src, cfg);
+      pv.src = out ? out.toDataURL("image/png") : "";
+      pv.style.opacity = cfg.opacity;
+      error(out ? "" : "Gambar jadi kosong. Turunkan sensitivitas atau matikan “Hapus latar”.");
+    };
+    bindSeg(form, "ink", (v) => { cfg.ink = v; show(); });
+    form.addEventListener("input", (e) => {
+      const n = e.target.name;
+      if (n === "removeBg") cfg.removeBg = e.target.checked;
+      else if (n === "threshold" || n === "opacity") cfg[n] = +e.target.value;
+      else return;
+      show();
+    });
+    $("[data-pick]", form).addEventListener("click", async () => {
+      const p = await env.pickImage();
+      if (!p) return;
+      src = p.canvas;
+      if (!form.elements.name.value.trim()) form.elements.name.value = p.name;
+      show();
+    });
+    show();
+    return {
+      submit() {
+        const name = form.elements.name.value.trim();
+        if (!name) { error("Beri nama stempel dulu, supaya mudah dicari nanti."); return null; }
+        if (!out) { error("Gambar jadi kosong. Turunkan sensitivitas atau matikan “Hapus latar”."); return null; }
+        return { name, url: out.toDataURL("image/png"), w: out.width, h: out.height, opacity: cfg.opacity };
+      },
+    };
   });
 }
 

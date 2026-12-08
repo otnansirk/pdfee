@@ -2,6 +2,7 @@ pub mod compress;
 pub mod drafts;
 pub mod redact;
 pub mod share;
+pub mod stamps;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -208,6 +209,30 @@ fn read_image(path: String) -> Result<Response, String> {
 }
 
 // ---------------------------------------------------------------------------
+// Custom stamps (Stempel saya), see stamps.rs
+// ---------------------------------------------------------------------------
+/// Headers `x-id` and `x-meta` (percent-encoded JSON); body = the stamp as PNG.
+#[tauri::command]
+fn stamp_save(app: tauri::AppHandle, request: Request<'_>) -> Result<(), String> {
+    stamps::save(&app, &header(&request, "x-id")?, &header(&request, "x-meta")?, body(&request)?)
+}
+
+#[tauri::command]
+fn stamp_list(app: tauri::AppHandle) -> Result<Vec<String>, String> {
+    stamps::list(&app)
+}
+
+#[tauri::command]
+fn stamp_read(app: tauri::AppHandle, id: String) -> Result<Response, String> {
+    stamps::read(&app, &id).map(Response::new)
+}
+
+#[tauri::command]
+fn stamp_delete(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    stamps::remove(&app, &id)
+}
+
+// ---------------------------------------------------------------------------
 // Share (Bagikan), see share.rs
 // ---------------------------------------------------------------------------
 /// Write the edited PDF for sharing (header `x-name`: document name; body: PDF).
@@ -314,7 +339,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             read_file, prepare_pdf, redact_pdf, compress_pdf, write_file, initial_files, opened_files,
             draft_write, draft_read, draft_list, draft_delete, protect_pdf, read_image, existing_paths,
-            share_prepare, share_caps, share_copy, share_drag, share_email
+            share_prepare, share_caps, share_copy, share_drag, share_email,
+            stamp_save, stamp_list, stamp_read, stamp_delete
         ])
         .build(tauri::generate_context!())
         .expect("error while running PDFee");

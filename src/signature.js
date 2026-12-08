@@ -8,7 +8,12 @@ const MAX_SAVED = 12;
 const $ = (s) => document.querySelector(s);
 
 /** Crop transparent borders; returns a PNG data URL or null if empty. */
-function trimCanvas(canvas, pad = 4) {
+export function trimCanvas(canvas, pad = 4) {
+  return trimToCanvas(canvas, pad)?.toDataURL("image/png") ?? null;
+}
+
+/** Crop transparent borders; returns a new canvas or null if empty. */
+export function trimToCanvas(canvas, pad = 4) {
   const ctx = canvas.getContext("2d");
   const { width, height } = canvas;
   const data = ctx.getImageData(0, 0, width, height).data;
@@ -30,11 +35,11 @@ function trimCanvas(canvas, pad = 4) {
   out.width = maxX - minX + 1;
   out.height = maxY - minY + 1;
   out.getContext("2d").drawImage(canvas, minX, minY, out.width, out.height, 0, 0, out.width, out.height);
-  return out.toDataURL("image/png");
+  return out;
 }
 
 /** Turn near-white pixels transparent, with a soft edge for anti-aliased strokes. */
-function removeWhite(canvas, threshold) {
+export function removeWhite(canvas, threshold) {
   const ctx = canvas.getContext("2d");
   const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
   const d = img.data;

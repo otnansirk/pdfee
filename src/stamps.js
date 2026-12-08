@@ -89,12 +89,21 @@ const CAPS = [
   { word: "RAHASIA", color: "#c0262d" },
 ];
 
+const esc = (t) => String(t).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+/** Width × height in PDF units for a custom stamp: about the size of a real office stamp (≈4 cm). */
+export function customStampSize(st) {
+  const k = Math.min(150 / st.w, 113 / st.h);
+  return { width: st.w * k, height: st.h * k };
+}
+
 /**
- * Build the stamp menu. `onPick(def)` gets
+ * Build the stamp menu. `custom` = { list(): stamps, add(), remove(id) } for "Stempel saya".
+ * `onPick(def)` gets
  *   {kind: "text", str, size, color, bold, url, width, height, label} or
  *   {kind: "image", url, width, height, label}.
  */
-export function setupStampMenu(menu, onPick) {
+export function setupStampMenu(menu, onPick, custom) {
   const withDate = () => menu.querySelector("#stamp-date")?.checked ?? true;
 
   function render() {
@@ -111,6 +120,14 @@ export function setupStampMenu(menu, onPick) {
       <div class="stamp-caps">${CAPS.map((c, i) => `
         <button class="stamp-cap" data-cap="${i}" style="--c:${c.color}">${c.word}</button>`).join("")}
       </div>
+      <div class="stamp-sec">Stempel saya</div>
+      <div class="stamp-mine">${custom.list().map((st) => `
+        <div class="stamp-own" data-tip="${esc(st.name)}">
+          <button class="stamp-own-pick" data-own="${st.id}"><img src="${st.url}" alt="${esc(st.name)}" style="opacity:${st.opacity}" /></button>
+          <button class="stamp-own-del" data-del="${st.id}" aria-label="Hapus ${esc(st.name)}">${ICONS.x}</button>
+        </div>`).join("")}
+        <button class="stamp-add ${custom.list().length ? "" : "wide"}" data-add>${ICONS.upload}<span>${custom.list().length ? "" : "Upload stempel kantor"}</span></button>
+      </div>
       <p class="stamp-hint">${ICONS.select} Shift+klik saat menempatkan untuk menempel berkali-kali.</p>`;
   }
 
@@ -118,7 +135,18 @@ export function setupStampMenu(menu, onPick) {
     const b = e.target.closest("button");
     if (!b) return;
     let def = null;
-    if (b.dataset.mark) {
+    if (b.dataset.add !== undefined) {
+      menu.classList.add("hidden");
+      return custom.add();
+    }
+    if (b.dataset.del) {
+      e.stopPropagation();
+      return custom.remove(b.dataset.del).then((removed) => removed && render());
+    }
+    if (b.dataset.own) {
+      const st = custom.list().find((x) => x.id === b.dataset.own);
+      if (st) def = { kind: "image", label: `stempel “${st.name}”`, url: st.url, opacity: st.opacity, ...customStampSize(st) };
+    } else if (b.dataset.mark) {
       const m = MARKS.find((x) => x.id === b.dataset.mark);
       def = { kind: "text", label: m.label.toLowerCase(), ...m, ...textPreview(m) };
     } else if (b.dataset.date) {
