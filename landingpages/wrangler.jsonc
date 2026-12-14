@@ -1,0 +1,9 @@
+// Cloudflare Workers config for the landing page: static files only, no server code.
+// Deployed by Workers Builds with root directory "landingpages" and "npx wrangler deploy".
+{
+  "name": "pdfee",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "."
+  }
+}
