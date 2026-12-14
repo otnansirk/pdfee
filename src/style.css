@@ -708,36 +708,35 @@ html.no-anim, html.no-anim *, html.no-anim *::before, html.no-anim *::after { tr
 .share-warn { margin: 2px 6px 6px; padding: 8px 10px; border-radius: 8px; background: var(--accent-soft); color: var(--text); font-size: 12px; line-height: 1.45; }
 .mini-spin { flex: none; width: 13px; height: 13px; border-radius: 50%; border: 2px solid var(--line-strong); border-top-color: var(--accent); animation: spin .8s linear infinite; }
 
-/* ---- Stempel saya (custom stamps) ---- */
-.stamp-mine { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-.stamp-own { position: relative; }
-.stamp-own-pick {
-  width: 100%; height: 64px; justify-content: center; padding: 4px !important;
-  border: 1px solid var(--line) !important; border-radius: 9px !important; background: #fff !important;
+/* ---- Stempel custom ---- */
+.stamp-custom {
+  justify-content: center; gap: 8px; margin-top: 4px; padding: 8px 10px !important; font-weight: 600;
+  border: 1px solid var(--line-strong) !important; border-radius: 9px !important;
 }
-.stamp-own-pick:hover { border-color: var(--line-strong) !important; box-shadow: var(--shadow-sm); }
-.stamp-own-pick img { max-width: 100%; max-height: 100%; object-fit: contain; }
-.stamp-own-del {
-  position: absolute; top: -6px; right: -6px; width: 20px; height: 20px; padding: 0 !important; justify-content: center;
-  border-radius: 50% !important; background: var(--panel) !important; border: 1px solid var(--line-strong) !important;
-  color: var(--text-2); opacity: 0; transition: opacity .12s;
-}
-.stamp-own-del svg { width: 11px; height: 11px; }
-.stamp-own:hover .stamp-own-del, .stamp-own-del:focus-visible { opacity: 1; }
-.stamp-own-del:hover { color: var(--accent); border-color: var(--accent) !important; }
-.stamp-add {
-  height: 64px; justify-content: center; gap: 6px; color: var(--text-2);
-  border: 1.5px dashed var(--line-strong) !important; border-radius: 9px !important; padding: 4px !important;
-}
-.stamp-add.wide { grid-column: 1 / -1; height: 44px; }
-.stamp-add svg { width: 17px; height: 17px; }
-.stamp-add:hover { color: var(--accent); border-color: var(--accent) !important; }
+.stamp-custom svg { width: 16px; height: 16px; }
+.stamp-custom:hover { border-color: var(--text-3) !important; }
+#tool-dialog [data-saved-sec] + .stamp-new { padding-top: 14px; border-top: 1px solid var(--line); }
+#tool-dialog .saved-grid { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); max-height: 210px; }
+#tool-dialog .saved-item img { max-height: 76px; }
+.dlg-foot .chk { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--text); }
 .stamp-pv {
-  position: relative; width: 100%; aspect-ratio: 4 / 3; background: #fff; border-radius: 3px; overflow: hidden;
-  box-shadow: 0 0 0 1px var(--line), var(--shadow); display: grid; place-items: center;
+  position: relative; width: 100%; aspect-ratio: 4 / 3; background: #fff !important; border-radius: 3px !important; overflow: hidden;
+  box-shadow: 0 0 0 1px var(--line), var(--shadow); display: grid !important; place-items: center; padding: 0 !important; cursor: pointer;
 }
-.stamp-pv .pv-lines { inset: 18% 10% auto; gap: 12px; }
-.stamp-pv .pv-lines i { height: 6px; background: #c9ccd3; }
+.stamp-pv:hover { box-shadow: 0 0 0 1px var(--line-strong), var(--shadow); }
+.stamp-pv.empty { box-shadow: none; outline: 1.5px dashed var(--line-strong); outline-offset: -1.5px; }
+.stamp-pv.empty:hover { outline-color: var(--accent); }
+.stamp-pv.empty img { display: none; }
+.stamp-pv-hint {
+  position: relative; display: none; flex-direction: column; align-items: center; gap: 8px; padding: 0 16px;
+  font-size: 12px; line-height: 1.4; color: #5b6273; text-align: center; white-space: normal;
+}
+.stamp-pv.empty .pv-lines { display: none; }
+.stamp-pv-hint svg { width: 22px; height: 22px; }
+.stamp-pv.empty .stamp-pv-hint { display: flex; }
+.stamp-pv.empty:hover .stamp-pv-hint { color: var(--accent); }
+.stamp-pv .pv-lines { position: absolute; inset: 18% 10% auto; gap: 12px; }
+.stamp-pv .pv-lines i { display: block; height: 6px; background: #c9ccd3; }
 .stamp-pv img { position: relative; max-width: 70%; max-height: 70%; object-fit: contain; }
 .ink-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--c); margin-right: 5px; vertical-align: -1px; }
 .tool-fields [data-pick] { align-self: flex-start; }

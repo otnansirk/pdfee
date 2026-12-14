@@ -9,7 +9,7 @@ import { buildPdf, rectToUserSpace, hexToBytes } from "./export.js";
 import { setupSignatureDialog } from "./signature.js";
 import { FONTS, LINE_HEIGHT, guessFont } from "./fonts.js";
 import { ICONS, hydrateIcons } from "./icons.js";
-import { setupStampMenu, HIGHLIGHT_COLORS } from "./stamps.js";
+import { setupStampMenu, customStampSize, HIGHLIGHT_COLORS } from "./stamps.js";
 import { loadWidgets, makeFieldEl, syncFieldEls } from "./forms.js";
 import { watermarkDialog, pageNumberDialog, splitDialog, protectDialog, imagesDialog, aboutDialog, customStampDialog } from "./tools.js";
 import { decorItems, measureCss } from "./decor.js";
@@ -2813,8 +2813,9 @@ bindTooltips();
 bindCtxbar();
 
 const signature = setupSignatureDialog(startPlacement);
-// ---- Stempel saya: the office's own stamps, uploaded once (src-tauri/src/stamps.rs)
-const myStamps = []; // { id, name, opacity, w, h, url }
+// ---- Stempel custom: the office's own stamps, uploaded once (src-tauri/src/stamps.rs)
+const MAX_STAMPS = 20; // same limit as stamps.rs
+const myStamps = []; // { id, opacity, w, h, url } (older ones also have a name)
 const toDataUrl = (bytes) => new Promise((resolve, reject) => {
   const fr = new FileReader();
   fr.onload = () => resolve(fr.result);
@@ -2853,8 +2854,7 @@ async function pickStampImage() {
     canvas.width = Math.round(img.naturalWidth * k);
     canvas.height = Math.round(img.naturalHeight * k);
     canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
-    const name = path.split(/[\\/]/).pop().replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim();
-    return { canvas, name };
+    return { canvas };
   } catch (e) {
     console.error(e);
     toast("Gambar tidak bisa dibuka. Gunakan file JPG atau PNG.", true);
@@ -2862,30 +2862,31 @@ async function pickStampImage() {
   }
 }
 
-async function addMyStamp() {
-  if (myStamps.length >= 20) return toast("Maksimal 20 stempel. Hapus salah satu dulu (arahkan kursor, klik ×).", true, 5000);
-  const picked = await pickStampImage();
-  if (!picked) return;
-  const st = await customStampDialog(picked, { pickImage: pickStampImage });
-  if (!st) return;
-  const id = `st${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
-  const meta = { name: st.name, opacity: st.opacity, w: st.w, h: st.h };
-  try {
-    const png = Uint8Array.from(atob(st.url.split(",")[1]), (c) => c.charCodeAt(0));
-    await invoke("stamp_save", png, { headers: { "x-id": id, "x-meta": encodeURIComponent(JSON.stringify(meta)) } });
-  } catch (e) {
-    console.error(e);
-    return toast(`Stempel tidak bisa disimpan: ${e}`, true, 5000);
+/** The "Stempel custom" dialog: place a saved stamp, or upload a new one (saved unless unticked). */
+async function openCustomStamp() {
+  const res = await customStampDialog({ saved: myStamps, max: MAX_STAMPS, pickImage: pickStampImage, remove: removeMyStamp });
+  if (!res) return;
+  if (res.saved) return placeMyStamp(res.saved);
+  const st = { opacity: res.opacity, w: res.w, h: res.h, url: res.url };
+  if (res.remember) {
+    const id = `st${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+    const meta = { opacity: st.opacity, w: st.w, h: st.h };
+    try {
+      const png = Uint8Array.from(atob(st.url.split(",")[1]), (c) => c.charCodeAt(0));
+      await invoke("stamp_save", png, { headers: { "x-id": id, "x-meta": encodeURIComponent(JSON.stringify(meta)) } });
+      myStamps.push({ id, ...st });
+    } catch (e) {
+      console.error(e);
+      toast(`Stempel tidak bisa disimpan, tapi tetap bisa ditempatkan: ${e}`, true, 5000);
+    }
   }
-  const saved = { id, ...meta, url: st.url };
-  myStamps.push(saved);
-  if (S.pdf) placeMyStamp(saved);
-  else toast(`Stempel “${st.name}” tersimpan. Buka PDF untuk memakainya.`);
+  placeMyStamp(st);
 }
 
+/** Delete a saved stamp (no question asked, like saved signatures; placed copies stay). */
 async function removeMyStamp(id) {
   const st = myStamps.find((x) => x.id === id);
-  if (!st || !(await ask(`Hapus stempel “${st.name}”? Stempel yang sudah ditempel di dokumen tidak ikut terhapus.`, { title: "PDFee", kind: "warning" }))) return false;
+  if (!st) return false;
   try {
     await invoke("stamp_delete", { id });
   } catch (e) {
@@ -2898,8 +2899,9 @@ async function removeMyStamp(id) {
 }
 
 function placeMyStamp(st) {
-  const k = Math.min(150 / st.w, 113 / st.h); // about the size of a real office stamp (≈4 cm)
-  startPlacement(st.url, st.w * k, st.h * k, { width: st.w * k, label: `stempel “${st.name}”`, opacity: st.opacity });
+  commitEditing();
+  const { width, height } = customStampSize(st);
+  startPlacement(st.url, width, height, { width, label: "stempel custom", opacity: st.opacity });
 }
 
 const stampMenu = setupStampMenu($("#stamp-menu"), (def) => {
@@ -2916,7 +2918,7 @@ const stampMenu = setupStampMenu($("#stamp-menu"), (def) => {
       bold: def.bold, italic: false, color: def.color, w: def.width, h: def.height,
     }),
   });
-}, { list: () => myStamps, add: addMyStamp, remove: removeMyStamp });
+}, openCustomStamp);
 loadMyStamps();
 $("#btn-stamp").addEventListener("click", (e) => {
   e.stopPropagation();

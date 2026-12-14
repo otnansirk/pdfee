@@ -11,7 +11,7 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 const WM_COLORS = ["#c0262d", "#1a3fb0", "#137a3a", "#5b6273", "#111111"];
 
 /** Show the tool dialog; `setup(body, done)` wires it. Resolves with what done() got. */
-function modal({ icon, title, sub = "", body, okLabel, okIcon = "", danger = null, wide = false }, setup) {
+function modal({ icon, title, sub = "", body, okLabel, okIcon = "", danger = null, wide = false, foot = "" }, setup) {
   const dlg = $("#tool-dialog");
   dlg.classList.toggle("wide", wide);
   dlg.innerHTML = `
@@ -24,6 +24,7 @@ function modal({ icon, title, sub = "", body, okLabel, okIcon = "", danger = nul
       <p class="tool-error hidden"></p>
       <div class="dlg-foot">
         ${danger ? `<button type="button" class="ghost danger-text" data-act="danger">${danger}</button>` : ""}
+        ${foot}
         <span class="spacer"></span>
         <button type="button" class="ghost" data-act="cancel">Batal</button>
         <button type="submit" class="primary" data-act="ok">${okIcon ? ICONS[okIcon] : ""}<span>${okLabel}</span></button>
@@ -49,7 +50,7 @@ function modal({ icon, title, sub = "", body, okLabel, okIcon = "", danger = nul
     if (d) d.onclick = () => done("remove");
     dlg.addEventListener("close", () => resolve(result), { once: true });
     dlg.showModal();
-    form.querySelector("input:not([type=hidden]):not([type=checkbox]):not([type=radio]), select")?.focus();
+    form.querySelector("input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=range]), select")?.focus();
   });
 }
 
@@ -373,7 +374,7 @@ export function aboutDialog(version) {
 }
 
 // ---------------------------------------------------------------------------
-// Custom stamp (Stempel saya): upload the office's stamp once, reuse it
+// Custom stamp (Stempel custom): upload the office's stamp once, reuse it
 // ---------------------------------------------------------------------------
 const INKS = [["", "Asli"], ["#1f4fb8", "Biru"], ["#5b2c9e", "Ungu"], ["#c0262d", "Merah"], ["#1b1f2a", "Hitam"]];
 
@@ -403,51 +404,74 @@ function processStamp(src, cfg) {
 }
 
 /**
- * @param {{canvas: HTMLCanvasElement, name: string}} picked the uploaded picture
- * @param {{pickImage: () => Promise<{canvas, name}|null>}} env
- * @returns {Promise<{name, url, w, h, opacity}|null>}
+ * The "Stempel custom" dialog, laid out like the signature dialog: saved stamps on top
+ * (click = place, trash = delete), a new upload below.
+ * @param {{saved: {id, url, opacity}[], max: number, pickImage: () => Promise<{canvas}|null>,
+ *          remove: (id: string) => Promise<boolean>}} env
+ * @returns {Promise<{saved: object} | {url, w, h, opacity, remember: boolean} | null>}
  */
-export function customStampDialog(picked, env) {
-  let src = picked.canvas;
+export function customStampDialog(env) {
+  let src = null;
   const cfg = { removeBg: true, threshold: 200, ink: "", opacity: 0.85 };
+  const savedHtml = () => env.saved.map((st) => `
+    <div class="saved-item checker" tabindex="0" data-own="${st.id}" data-tip="Klik untuk menempatkan">
+      <img src="${st.url}" alt="Stempel tersimpan" style="opacity:${st.opacity}" />
+      <button type="button" class="del" data-del="${st.id}" aria-label="Hapus stempel ini">${ICONS.trash}</button>
+    </div>`).join("");
   const body = `
-    <div class="tool-grid">
-      <div class="tool-fields">
-        <label class="fld-l">Nama stempel
-          <input name="name" maxlength="40" value="${esc(picked.name)}" placeholder="mis. Stempel PT Maju Jaya" />
-        </label>
-        <button type="button" class="ghost" data-pick>${ICONS.upload}<span>Ganti gambar…</span></button>
-        <label class="chk"><input name="removeBg" type="checkbox" checked /> Hapus latar putih / kertas</label>
-        <label class="fld-l" data-thr>Sensitivitas <span class="val" data-val="threshold"></span>
-          <input name="threshold" type="range" min="120" max="250" value="${cfg.threshold}" />
-        </label>
-        <div class="fld-l">Warna tinta ${seg("ink", INKS.map(([v, l]) => [v, v ? `<i class="ink-dot" style="--c:${v}"></i>${l}` : l]), cfg.ink)}</div>
-        <label class="fld-l">Ketebalan tinta <span class="val" data-val="opacity"></span>
-          <input name="opacity" type="range" min="0.3" max="1" step="0.05" value="${cfg.opacity}" />
-        </label>
-      </div>
-      <div class="tool-preview">
-        <div class="stamp-pv">
-          <div class="pv-lines"><i></i><i></i><i style="width:55%"></i><i></i><i style="width:70%"></i></div>
-          <img alt="" />
+    <section class="sig-section" data-saved-sec>
+      <div class="sec-title">Tersimpan <span>Klik untuk langsung menempatkan</span></div>
+      <div class="saved-grid" data-saved>${savedHtml()}</div>
+    </section>
+    <section class="sig-section stamp-new">
+      <div class="sec-title">Upload baru</div>
+      <div class="tool-grid">
+        <div class="tool-fields">
+          <label class="chk"><input name="removeBg" type="checkbox" checked /> Hapus latar putih / kertas</label>
+          <label class="fld-l" data-thr>Sensitivitas <span class="val" data-val="threshold"></span>
+            <input name="threshold" type="range" min="120" max="250" value="${cfg.threshold}" />
+          </label>
+          <div class="fld-l">Warna tinta ${seg("ink", INKS.map(([v, l]) => [v, v ? `<i class="ink-dot" style="--c:${v}"></i>${l}` : l]), cfg.ink)}</div>
+          <label class="fld-l">Ketebalan tinta <span class="val" data-val="opacity"></span>
+            <input name="opacity" type="range" min="0.3" max="1" step="0.05" value="${cfg.opacity}" />
+          </label>
+          <button type="button" class="ghost hidden" data-pick data-repick>${ICONS.upload}<span>Ganti foto</span></button>
         </div>
-        <p class="dlg-sub">Pratinjau di atas kertas · tersimpan di komputer ini untuk dipakai lagi</p>
+        <div class="tool-preview">
+          <button type="button" class="stamp-pv empty" data-pick autofocus aria-label="Pilih foto stempel">
+            <span class="pv-lines"><i></i><i></i><i style="width:55%"></i><i></i><i style="width:70%"></i></span>
+            <img alt="" />
+            <span class="stamp-pv-hint">${ICONS.upload}<span>Klik untuk memilih foto / scan stempel (PNG, JPG)</span></span>
+          </button>
+          <p class="dlg-sub">Pratinjau di atas kertas</p>
+        </div>
       </div>
-    </div>`;
+    </section>`;
   return modal({
-    icon: "stamp", title: "Stempel kustom", sub: "Upload foto atau scan stempel kantor Anda",
-    body, okLabel: "Simpan & pakai", okIcon: "stamp", wide: true,
-  }, (form, { error }) => {
+    icon: "stamp", title: "Stempel Custom", sub: "Pilih yang tersimpan, atau upload stempel kantor Anda.",
+    body, okLabel: "Tempatkan", okIcon: "stamp", wide: true,
+    foot: `<label class="chk"><input id="stamp-remember" type="checkbox" checked /> Simpan untuk dipakai lagi</label>`,
+  }, (form, { done, error }) => {
+    const dlg = form.closest("dialog");
+    const pvBox = $(".stamp-pv", form);
     const pv = $(".stamp-pv img", form);
+    const ok = $('[data-act="ok"]', dlg);
     let out = null;
+    const syncSaved = () => {
+      $("[data-saved-sec]", form).classList.toggle("hidden", !env.saved.length);
+      $(".stamp-new", form).classList.toggle("first", !env.saved.length);
+    };
     const show = () => {
       $('[data-val="threshold"]', form).textContent = cfg.threshold;
       $('[data-val="opacity"]', form).textContent = `${Math.round(cfg.opacity * 100)}%`;
       $("[data-thr]", form).classList.toggle("hidden", !cfg.removeBg);
-      out = processStamp(src, cfg);
-      pv.src = out ? out.toDataURL("image/png") : "";
+      out = src ? processStamp(src, cfg) : null;
+      pvBox.classList.toggle("empty", !src);
+      $("[data-repick]", form).classList.toggle("hidden", !src);
+      if (out) pv.src = out.toDataURL("image/png"); else pv.removeAttribute("src");
       pv.style.opacity = cfg.opacity;
-      error(out ? "" : "Gambar jadi kosong. Turunkan sensitivitas atau matikan “Hapus latar”.");
+      ok.disabled = !out;
+      error(src && !out ? "Gambar jadi kosong. Turunkan sensitivitas atau matikan “Hapus latar”." : "");
     };
     bindSeg(form, "ink", (v) => { cfg.ink = v; show(); });
     form.addEventListener("input", (e) => {
@@ -457,20 +481,41 @@ export function customStampDialog(picked, env) {
       else return;
       show();
     });
-    $("[data-pick]", form).addEventListener("click", async () => {
+    form.querySelectorAll("[data-pick]").forEach((b) => b.addEventListener("click", async () => {
       const p = await env.pickImage();
       if (!p) return;
       src = p.canvas;
-      if (!form.elements.name.value.trim()) form.elements.name.value = p.name;
       show();
+    }));
+    // saved stamps: one click = place, trash = delete (like saved signatures)
+    const grid = $("[data-saved]", form);
+    grid.addEventListener("click", async (e) => {
+      const del = e.target.closest("[data-del]");
+      const item = e.target.closest("[data-own]");
+      if (!item) return;
+      if (!del) return done({ saved: env.saved.find((x) => x.id === item.dataset.own) });
+      e.stopPropagation();
+      if (!(await env.remove(del.dataset.del))) return;
+      item.style.transition = "opacity .15s, transform .15s";
+      item.style.opacity = "0";
+      item.style.transform = "scale(.92)";
+      setTimeout(() => { grid.innerHTML = savedHtml(); syncSaved(); }, 150);
     });
+    grid.addEventListener("keydown", (e) => {
+      const item = e.target.closest("[data-own]");
+      if (item && e.key === "Enter") done({ saved: env.saved.find((x) => x.id === item.dataset.own) });
+    });
+    syncSaved();
     show();
     return {
       submit() {
-        const name = form.elements.name.value.trim();
-        if (!name) { error("Beri nama stempel dulu, supaya mudah dicari nanti."); return null; }
-        if (!out) { error("Gambar jadi kosong. Turunkan sensitivitas atau matikan “Hapus latar”."); return null; }
-        return { name, url: out.toDataURL("image/png"), w: out.width, h: out.height, opacity: cfg.opacity };
+        if (!out) { error(src ? "Gambar jadi kosong. Turunkan sensitivitas atau matikan “Hapus latar”." : "Pilih foto stempel dulu."); return null; }
+        const remember = $("#stamp-remember", dlg).checked;
+        if (remember && env.saved.length >= env.max) {
+          error(`Sudah ada ${env.max} stempel tersimpan. Hapus salah satu, atau hilangkan centang “Simpan untuk dipakai lagi”.`);
+          return null;
+        }
+        return { url: out.toDataURL("image/png"), w: out.width, h: out.height, opacity: cfg.opacity, remember };
       },
     };
   });
