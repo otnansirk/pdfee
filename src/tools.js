@@ -421,6 +421,9 @@ const CREDITS = [
   ["tauri-plugin-sharekit", "Choochmeque", "MIT"],
   ["clipboard-rs", "ChurchTao", "MIT"],
   ["DejaVu fonts", "DejaVu team", "Bitstream Vera / Public domain"],
+  ["ONNX Runtime", "Microsoft", "MIT"],
+  ["MODNet (pas foto)", "Zhanghan Ke dkk.", "Apache-2.0"],
+  ["YuNet (pas foto)", "Shiqi Yu dkk.", "MIT"],
 ];
 
 /** "Tentang PDFee": version, privacy promise, license and the libraries we ship. */
@@ -659,3 +662,6 @@ export function imagesDialog(count, hasDoc) {
     return { submit: () => ({ ...st }) };
   });
 }
+
+// Shared with the "Buat pas foto" dialog (pasfoto.js).
+export { modal, seg, bindSeg, swatches, bindSwatches };

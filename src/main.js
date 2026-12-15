@@ -14,6 +14,7 @@ import { loadWidgets, makeFieldEl, syncFieldEls } from "./forms.js";
 import { watermarkDialog, pageNumberDialog, splitDialog, protectDialog, imagesDialog, aboutDialog, customStampDialog, exportImagesDialog } from "./tools.js";
 import { decorItems, measureCss } from "./decor.js";
 import { addImagePages } from "./images.js";
+import { pasFotoDialog } from "./pasfoto.js";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -681,6 +682,7 @@ function buildThumbs() {
     bindThumbDrag(t, entry);
     wrap.appendChild(t);
     renderThumb(entry);
+    markThumb(entry.id);
   });
   updateCurrentPage();
   updateSelBar();
@@ -917,6 +919,72 @@ async function bulkAction(action) {
   }
   S.selected = null;
   buildPages();
+}
+
+// ---- Thumbnails show the edits too: a scaled copy of the page's overlay (objects, watermark,
+// page numbers, form values) over the rendered PDF page, refreshed shortly after a change.
+const thumbDirty = new Set();
+let thumbTimer = 0;
+function markThumb(pageId) {
+  thumbDirty.add(pageId);
+  clearTimeout(thumbTimer);
+  thumbTimer = setTimeout(() => {
+    for (const id of thumbDirty) paintThumbOverlay(id);
+    thumbDirty.clear();
+  }, 200);
+}
+
+// Any change on a page (objects added, moved, typed, watermark, zoom) repaints its thumbnail;
+// typing in a form field changes no markup, so that is caught by its input event.
+new MutationObserver((muts) => {
+  for (const m of muts) {
+    const el = m.target.nodeType === 1 ? m.target : m.target.parentElement;
+    if (!el || el.classList.contains("page")) continue; // the page's own canvas being re-rendered
+    const page = el.closest(".page");
+    if (page) markThumb(page.dataset.id);
+  }
+}).observe(document.querySelector("#pages"), { subtree: true, childList: true, attributes: true, characterData: true });
+document.querySelector("#pages").addEventListener("input", (e) => {
+  const page = e.target.closest?.(".page");
+  if (page) markThumb(page.dataset.id);
+});
+
+function paintThumbOverlay(pageId) {
+  const frame = document.querySelector(`.thumb[data-id="${pageId}"] .frame`);
+  const page = pageEl(pageId);
+  if (!frame || !page) return;
+  frame.querySelector(".thumb-ov")?.remove();
+  const canvas = frame.querySelector("canvas");
+  const parts = [...page.querySelector(".overlay").children].filter((el) => el.matches(".obj, .decor-layer, .form-layer"));
+  if (!parts.length || !canvas?.offsetWidth || !page.offsetWidth) return;
+  const box = document.createElement("div");
+  box.className = "thumb-ov";
+  Object.assign(box.style, {
+    left: `${canvas.offsetLeft}px`, top: `${canvas.offsetTop}px`,
+    width: `${page.offsetWidth}px`, height: `${page.offsetHeight}px`,
+    transform: `scale(${canvas.offsetWidth / page.offsetWidth})`,
+  });
+  for (const el of parts) {
+    const c = el.cloneNode(true);
+    // a picture only: no handles or selection, and nothing that code looking for the real
+    // objects (data-id) or form fields (name, id) could mistake for them
+    c.querySelectorAll(".handle, .rot-zone, .rot-stem").forEach((x) => x.remove());
+    for (const x of [c, ...c.querySelectorAll("*")]) {
+      x.classList?.remove("sel", "editing", "dragging");
+      for (const a of ["data-id", "id", "name", "contenteditable", "data-tip"]) x.removeAttribute?.(a);
+    }
+    if (el.matches(".form-layer")) {
+      const src = el.querySelectorAll("input, textarea, select"), dst = c.querySelectorAll("input, textarea, select");
+      src.forEach((f, i) => {
+        if (!dst[i]) return;
+        if (f.type === "checkbox" || f.type === "radio") dst[i].checked = f.checked;
+        else dst[i].value = f.value;
+        dst[i].tabIndex = -1;
+      });
+    }
+    box.appendChild(c);
+  }
+  frame.appendChild(box);
 }
 
 /** Render into a fresh canvas and swap it in when done (no blank flash). */
@@ -2741,6 +2809,110 @@ async function protectPdf() {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Buat pas foto (pasfoto.js): selfie -> tidy ID photo, offline
+// ---------------------------------------------------------------------------
+/** A page of the open PDF as a picture (longest side ~2200 px) for "Buat pas foto". */
+async function pageCanvas(n) {
+  const entry = S.pages[n - 1];
+  const base = viewportOf(entry);
+  const vp = viewportOf(entry, 2200 / Math.max(base.width, base.height));
+  const c = document.createElement("canvas");
+  c.width = Math.floor(vp.width);
+  c.height = Math.floor(vp.height);
+  const g = c.getContext("2d");
+  g.fillStyle = "#fff";
+  g.fillRect(0, 0, c.width, c.height);
+  await S.pdfPages[entry.src].render({ canvasContext: g, viewport: vp }).promise;
+  return c;
+}
+
+/** Pick a JPG/PNG and return it as a canvas (longest side at most 3000 px). */
+async function photoCanvas(path = null) {
+  path ??= await openDialog({ filters: [{ name: "Foto", extensions: ["jpg", "jpeg", "png", "JPG", "JPEG", "PNG"] }] });
+  if (!path || Array.isArray(path)) return null;
+  const bytes = new Uint8Array(await invoke("read_image", { path }));
+  const url = URL.createObjectURL(new Blob([bytes]));
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const k = Math.min(1, 3000 / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement("canvas");
+    c.width = Math.round(img.naturalWidth * k);
+    c.height = Math.round(img.naturalHeight * k);
+    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+    c.fileName = path.split(/[\\/]/).pop();
+    return c;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+/** Page `n` as the sidebar shows it (PDF + edits), for the page cards of "Buat pas foto". */
+function pageThumb(n) {
+  const frame = document.querySelectorAll("#thumbs .thumb")[n - 1]?.querySelector(".frame");
+  const wrap = document.createElement("div");
+  wrap.className = "pf-thumb";
+  const src = frame?.querySelector("canvas");
+  const c = document.createElement("canvas");
+  c.width = src?.width || 300;
+  c.height = src?.height || 424;
+  if (src) c.getContext("2d").drawImage(src, 0, 0);
+  wrap.append(c);
+  const ov = frame?.querySelector(".thumb-ov");
+  if (ov) {
+    const copy = ov.cloneNode(true);
+    Object.assign(copy.style, { left: "0px", top: "0px" });
+    wrap.append(copy);
+  }
+  return wrap;
+}
+
+const canvasBytes = async (c, type, q) => new Uint8Array(await (await new Promise((res) => c.toBlob(res, type, q))).arrayBuffer());
+
+async function openPasFoto() {
+  commitEditing();
+  let initial = null;
+  if (!S.pdf) {
+    try {
+      initial = await photoCanvas();
+    } catch (e) {
+      return toast(`Foto tidak bisa dibuka: ${e}`, true, 5000);
+    }
+    if (!initial) return;
+  }
+  const current = Math.max(1, S.pages.findIndex((p) => p.id === S.currentPage) + 1);
+  const res = await pasFotoDialog({ pages: S.pdf ? S.pages.length : 0, current, pageThumb, renderPage: pageCanvas, pickFile: photoCanvas }, initial);
+  if (!res) return;
+  const label = res.label;
+  try {
+    if (res.action === "save") {
+      const png = res.transparent; // JPG has no transparency
+      const name = `${S.pdf ? baseName() : "foto"}-pas-foto-${res.cm.join("x")}.${png ? "png" : "jpg"}`;
+      const dir = await saveDir();
+      const filters = [png ? { name: "PNG", extensions: ["png"] } : { name: "JPG", extensions: ["jpg", "jpeg"] }];
+      const target = await saveDialog({ defaultPath: dir ? joinPath(dir, name) : name, filters });
+      if (!target) return;
+      const path = (png ? /\.png$/i : /\.jpe?g$/i).test(target) ? target : `${target}.${png ? "png" : "jpg"}`;
+      const bytes = png ? await canvasBytes(res.canvas, "image/png") : await canvasBytes(res.canvas, "image/jpeg", 0.95);
+      await invoke("write_image", bytes, { headers: { "x-path": encodeURIComponent(path) } });
+      toast(`Tersimpan: ${path.split(/[\\/]/).pop()}`, false, 4000);
+    } else if (res.action === "copy") {
+      await invoke("copy_image", await canvasBytes(res.canvas, "image/png"));
+      toast(`Pas foto ${label} disalin`, false, 3000);
+    } else if (res.action === "insert") {
+      // real size on the page: cm -> PDF points
+      const width = (res.cm[0] / 2.54) * 72;
+      startPlacement(res.canvas.toDataURL("image/png"), res.canvas.width, res.canvas.height, { width, label: `pas foto ${label}` });
+      toast(`Klik di halaman untuk menempatkan pas foto ${label}.`, false, 4000);
+    }
+  } catch (e) {
+    console.error(e);
+    toast(res.action === "copy" ? "Tidak bisa menyalin gambar." : `Gagal menyimpan: ${e?.message || e}`, true, 5000);
+  }
+}
+
 const IMAGE_RE = /\.(jpe?g|png)$/i;
 
 async function imagesToPdf(paths = null) {
@@ -2947,7 +3119,7 @@ $("#tools-menu").addEventListener("click", (e) => {
   const b = e.target.closest("[data-tool-act]");
   if (!b || b.disabled) return;
   $("#tools-menu").classList.add("hidden");
-  ({ search: openSearch, compress: openCompress, watermark: editWatermark, numbers: editPageNumbers, split: splitPdf, images: () => imagesToPdf(), about: () => aboutDialog(__APP_VERSION__) })[b.dataset.toolAct]();
+  ({ search: openSearch, compress: openCompress, watermark: editWatermark, numbers: editPageNumbers, split: splitPdf, images: () => imagesToPdf(), pasfoto: openPasFoto, about: () => aboutDialog(__APP_VERSION__) })[b.dataset.toolAct]();
 });
 // "Simpan PDF" split button: the main part saves the PDF, the arrow opens the other ways.
 $("#btn-save-more").addEventListener("click", (e) => {
@@ -3300,6 +3472,16 @@ function dropTarget(pos) {
 }
 getCurrentWebview().onDragDropEvent(async (ev) => {
   const t = ev.payload.type;
+  // "Buat pas foto" is open: a dropped photo goes to its upload area, nothing else happens
+  const pfDrop = document.querySelector("#tool-dialog[open] .pf-drop");
+  if (pfDrop) {
+    pfDrop.classList.toggle("over", t === "enter" || t === "over");
+    if (t !== "drop") return;
+    const img = ev.payload.paths.find((p) => IMAGE_RE.test(p));
+    if (img) pfDrop.dispatchEvent(new CustomEvent("pf-file", { detail: img }));
+    else toast("Hanya foto JPG/PNG yang bisa dipakai.", true);
+    return;
+  }
   const target = dropTarget(ev.payload.position);
   const hovering = t === "enter" || t === "over";
   document.body.classList.toggle("dragover", hovering && !target.overSidebar);

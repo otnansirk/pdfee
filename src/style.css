@@ -147,11 +147,12 @@ body.dragover:not(.no-doc) #viewer::after {
 /* ---------- Thumbnails ---------- */
 .thumb { position: relative; margin-bottom: 14px; cursor: pointer; }
 .thumb .frame {
-  border-radius: 6px; padding: 4px; border: 2px solid transparent; transition: border-color .12s, background .12s;
+  position: relative; border-radius: 6px; padding: 4px; border: 2px solid transparent; transition: border-color .12s, background .12s;
 }
 .thumb:hover .frame { background: var(--bg); }
 .thumb.current .frame { border-color: var(--accent); }
 .thumb canvas { width: 100%; display: block; border-radius: 2px; background: #fff; box-shadow: 0 0 0 1px var(--line), var(--shadow-sm); }
+.thumb-ov { position: absolute; transform-origin: 0 0; pointer-events: none; overflow: hidden; border-radius: 2px; }
 .thumb .num { font-size: 11.5px; color: var(--text-3); text-align: center; margin-top: 5px; font-variant-numeric: tabular-nums; }
 .thumb.current .num { color: var(--accent); font-weight: 600; }
 .thumb .tactions {
@@ -717,6 +718,48 @@ html.no-anim, html.no-anim *, html.no-anim *::before, html.no-anim *::after { tr
 .share-foot.error { color: var(--accent); }
 .share-warn { margin: 2px 6px 6px; padding: 8px 10px; border-radius: 8px; background: var(--accent-soft); color: var(--text); font-size: 12px; line-height: 1.45; }
 .mini-spin { flex: none; width: 13px; height: 13px; border-radius: 50%; border: 2px solid var(--line-strong); border-top-color: var(--accent); animation: spin .8s linear infinite; }
+
+/* ---- Buat pas foto ---- */
+#tool-dialog.wide:has(.pf-wrap) { width: 940px; }
+.pf-wrap { display: grid; grid-template-columns: 240px 1fr; gap: 28px; align-items: start; min-height: 470px; }
+.pf-left { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.pf-box { width: 210px; height: 280px; display: flex; align-items: center; justify-content: center; }
+.pf-stage { position: relative; width: 210px; height: 280px; border-radius: 6px; overflow: hidden; background: repeating-conic-gradient(var(--hover) 0 25%, var(--panel) 0 50%) 0 0 / 16px 16px; box-shadow: 0 0 0 1px var(--line-strong); }
+.pf-preview { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+.pf-preview:active { cursor: grabbing; }
+.pf-busy { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 10px; background: color-mix(in srgb, var(--panel) 82%, transparent); font-size: 12.5px; color: var(--text-2); }
+.pf-stage.busy .pf-busy { display: flex; }
+.pf-hint { margin: 0; font-size: 11.5px; color: var(--text-3); }
+.pf-rot { width: 100%; }
+.pf-auto { align-self: stretch; justify-content: center; }
+.pf-pages { display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 8px; max-height: 300px; overflow-y: auto; padding: 4px 2px; }
+.pf-page { flex-direction: column; gap: 4px; padding: 4px; border-radius: 6px; border: 2px solid transparent; font-weight: 500; font-size: 11.5px; color: var(--text-3); }
+.pf-page:hover:not(:disabled) { background: var(--bg); }
+.pf-page.on { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.pf-thumb { position: relative; width: 100%; }
+.pf-thumb canvas { width: 100%; display: block; border-radius: 2px; background: #fff; box-shadow: 0 0 0 1px var(--line); }
+.pf-drop {
+  width: 100%; height: 148px; flex-direction: column; justify-content: center; align-items: center; gap: 4px; padding: 0 20px; border-radius: 10px;
+  border: 1.5px dashed var(--line-strong); background: var(--bg); color: var(--text-2); font-weight: 400;
+  transition: border-color .15s, background .15s;
+}
+.pf-drop:hover, .pf-drop.over { border-color: var(--accent); background: var(--accent-soft); }
+.pf-drop .ico { width: auto; height: auto; color: var(--text-3); margin-bottom: 4px; }
+.pf-drop .ico svg { width: 30px !important; height: 30px !important; }
+.pf-drop:hover .ico, .pf-drop.over .ico { color: var(--accent); }
+.pf-file { font-size: 13.5px; font-weight: 600; color: var(--text); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pf-sub { font-size: 12px; color: var(--text-3); }
+.pf-custom-size { display: flex; align-items: center; gap: 8px; font-weight: 500; }
+.pf-custom-size input { width: 72px; }
+.pf-unit { color: var(--text-3); }
+.pf-bg { display: flex; align-items: center; gap: 10px; }
+.pf-custom { width: 24px; height: 24px; border-radius: 50%; overflow: hidden; box-shadow: 0 0 0 1px var(--line-strong); border: 2px solid var(--panel); background: conic-gradient(#e33, #ec3, #3c5, #3be, #63e, #e3a, #e33); cursor: pointer; }
+.pf-custom.on { box-shadow: 0 0 0 2px var(--sel); }
+.pf-custom input { opacity: 0; width: 100%; height: 100%; cursor: pointer; }
+.pf-none { width: 24px; height: 24px; padding: 0; border-radius: 50%; border: 2px solid var(--panel); box-shadow: 0 0 0 1px var(--line-strong); background: repeating-conic-gradient(#cfd3da 0 25%, #fff 0 50%) 0 0 / 10px 10px; cursor: pointer; }
+.pf-none.on { box-shadow: 0 0 0 2px var(--sel); }
+.pf-asli { padding: 4px 10px; font-size: 12.5px; }
+.pf-asli.on { border-color: var(--sel); color: var(--sel); }
 
 /* ---- Stempel custom ---- */
 .stamp-custom {
