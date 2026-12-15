@@ -63,20 +63,32 @@ jobs:
           prerelease: false
           args: ${{ matrix.args }}
           releaseBody: |
-            **PDFee** — PDF Easy Editor. Edit PDF di komputer sendiri, tanpa upload ke server mana pun.
-            *Edit PDFs on your own computer — nothing is ever uploaded.*
+            **PDFee** — PDF Easy Editor. Edit PDFs on your own computer. Nothing is ever uploaded.
 
-            🌐 Website & panduan / guide: https://pdfee.pages.dev/
+            🌐 Website & guide: https://pdfee.pages.dev/
 
-            ### Unduh / Download
-            | Sistem | File |
+            ### What's new
+            - **Make an ID photo** (Tools → Make ID photo): turn a selfie, even one sent as a PDF, into a
+              neat ID photo. Replaces the background (red, blue, white, any colour or transparent),
+              straightens the head and crops to 2×3, 3×3, 3×4, 4×6 cm or a custom size. Save it as JPG/PNG,
+              copy it, or place it in the PDF at its real size. Runs fully offline on your computer.
+            - **Save as images**: save pages as JPG or PNG. Several pages go into a new folder, one file
+              per page.
+            - **Copy as image**: copy the current page, the selected pages or all pages as images and
+              paste them into chat, email or documents.
+            - **Save button menu**: Save as PDF, Save with password and Save as images in one place.
+            - **Share selected pages** straight from the page sidebar.
+            - Page thumbnails now show your edits (text, images, signatures, stamps, watermark…).
+            - Smaller fixes: thumbnails no longer flicker while zooming, tidier dialogs.
+
+            ### Download
+            | System | File |
             |---|---|
-            | Windows 10/11 | `PDFee_…_x64-setup.exe` (atau `.msi`) |
+            | Windows 10/11 | `PDFee_…_x64-setup.exe` (or `.msi`) |
             | macOS 10.15+ (Apple Silicon & Intel) — **beta** | `PDFee_…_universal.dmg` |
             | Ubuntu / Debian / Mint | `pdfee_…_amd64.deb` |
             | Fedora / openSUSE | `pdfee-….x86_64.rpm` |
-            | Linux lain / other Linux | `pdfee_…_amd64.AppImage` |
+            | Other Linux | `pdfee_…_amd64.AppImage` |
 
-            ⚠️ Installer belum ditandatangani (code signing). Windows dan macOS akan menampilkan peringatan
-            saat pertama dibuka — lihat cara membukanya di [README](https://github.com/otnansirk/pdfee#readme).
-            *Installers are not code-signed yet; see the README for how to open the app the first time.*
+            ⚠️ The installers are not code-signed yet, so Windows and macOS show a warning the first time
+            you open the app. See the [README](https://github.com/otnansirk/pdfee#readme) for how to open it.
