@@ -13,6 +13,7 @@
 //! Ways to share, each only offered where it works (see `caps`):
 //!   - the system share window (Windows, macOS)           → tauri-plugin-sharekit
 //!   - copy the file, paste it in a chat/email (all)       → GTK clipboard / clipboard-rs
+//!   - copy pages as pictures: one as image data, several as image files (all)
 //!   - drag the file into another app (all)                → vendor/drag
 //!   - open the email app with the PDF attached (Linux)    → xdg-email
 
@@ -52,24 +53,27 @@ fn private_dir(d: &Path) -> Result<(), String> {
 
 /// A file name that is safe on every system and still recognizable for the receiver.
 fn clean_name(name: &str) -> String {
-    let base = Path::new(name)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("")
-        .trim_end_matches(|c: char| c == '.' || c.is_whitespace());
+    let base = Path::new(name).file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let base = base.trim_end_matches(|c: char| c == '.' || c.is_whitespace());
     let stem = base.strip_suffix(".pdf").or_else(|| base.strip_suffix(".PDF")).unwrap_or(base);
+    format!("{}.pdf", safe_stem(stem))
+}
+
+/// The part of a file name before the extension, made safe on every system.
+fn safe_stem(stem: &str) -> String {
+    let stem = Path::new(stem).file_name().and_then(|n| n.to_str()).unwrap_or("");
     let mut s: String = stem
         .chars()
         .map(|c| if c.is_control() || "/\\:*?\"<>|".contains(c) { '_' } else { c })
         .collect();
-    s = s.trim().trim_start_matches('.').to_string();
+    s = s.trim().trim_start_matches('.').trim_end_matches('.').to_string();
     if s.chars().count() > 120 {
         s = s.chars().take(120).collect();
     }
     if s.is_empty() {
         s = "dokumen".into();
     }
-    format!("{s}.pdf")
+    s
 }
 
 /// Remove shared copies older than 24 hours, and the folder itself once it is empty.
@@ -111,9 +115,8 @@ fn clean_root(r: &Path) {
     }
 }
 
-/// Write the PDF for sharing and return its path. Each share gets its own folder, so the
-/// file keeps the document's own name (that is what the receiver sees).
-pub fn prepare(app: &tauri::AppHandle, name: &str, pdf: &[u8]) -> Result<String, String> {
+/// A new folder of our own for one share (16 random hex characters, see `clean_root`).
+fn new_share_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     cleanup(app);
     let r = root(app)?;
     private_dir(&r)?;
@@ -121,8 +124,42 @@ pub fn prepare(app: &tauri::AppHandle, name: &str, pdf: &[u8]) -> Result<String,
     getrandom::fill(&mut id).map_err(|e| e.to_string())?;
     let dir = r.join(id.iter().map(|b| format!("{b:02x}")).collect::<String>());
     private_dir(&dir)?;
-    let path = dir.join(clean_name(name));
+    Ok(dir)
+}
+
+/// Write the PDF for sharing and return its path. Each share gets its own folder, so the
+/// file keeps the document's own name (that is what the receiver sees).
+pub fn prepare(app: &tauri::AppHandle, name: &str, pdf: &[u8]) -> Result<String, String> {
+    let path = new_share_dir(app)?.join(clean_name(name));
     crate::drafts::write(&path, pdf)?;
+    Ok(path.to_string_lossy().to_string())
+}
+
+/// Write one page picture (PNG/JPEG) for "Salin sebagai gambar" and return its path.
+/// The first picture of a copy gets a new folder; the next ones pass `dir` (that folder,
+/// which must be one `new_share_dir` made) so all pages of one copy sit together.
+pub fn prepare_image(app: &tauri::AppHandle, dir: Option<&str>, stem: &str, data: &[u8]) -> Result<String, String> {
+    let ext = if data.starts_with(b"\x89PNG\r\n\x1a\n") {
+        "png"
+    } else if data.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        "jpg"
+    } else {
+        return Err("data gambar tidak valid".into());
+    };
+    let dir = match dir {
+        None => new_share_dir(app)?,
+        Some(d) => {
+            let d = fs::canonicalize(d).map_err(|_| "folder bagikan tidak ditemukan".to_string())?;
+            let r = fs::canonicalize(root(app)?).map_err(|e| e.to_string())?;
+            let ours = d.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.len() == 16 && n.bytes().all(|b| b.is_ascii_hexdigit()));
+            if d.parent() != Some(r.as_path()) || !ours || !d.is_dir() {
+                return Err("folder bagikan tidak valid".into());
+            }
+            d
+        }
+    };
+    let path = dir.join(format!("{}.{ext}", safe_stem(stem)));
+    crate::drafts::write(&path, data)?;
     Ok(path.to_string_lossy().to_string())
 }
 
@@ -206,10 +243,35 @@ pub fn email(_path: &Path) -> Result<(), String> {
 /// Linux: through GTK, like a file manager does, so pasting works on Wayland and X11 in
 /// Telegram, file managers, browsers (Gmail, WhatsApp Web), …
 #[cfg(target_os = "linux")]
-pub fn copy(app: &tauri::AppHandle, path: PathBuf) -> Result<(), String> {
+pub fn copy_files(app: &tauri::AppHandle, paths: Vec<PathBuf>) -> Result<(), String> {
     let (tx, rx) = std::sync::mpsc::channel();
     app.run_on_main_thread(move || {
-        let _ = tx.send(gtk_copy_files(&[path]));
+        let _ = tx.send(gtk_copy_files(&paths));
+    })
+    .map_err(|e| e.to_string())?;
+    rx.recv().map_err(|e| e.to_string())?
+}
+
+/// Put a picture (PNG bytes) on the clipboard as image data, like a screenshot, so it can be
+/// pasted into chats, Word, Google Docs, image editors… Linux: GTK, on the main thread.
+#[cfg(target_os = "linux")]
+pub fn copy_image(app: &tauri::AppHandle, png: Vec<u8>) -> Result<(), String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.run_on_main_thread(move || {
+        let r = (|| {
+            use gtk::gdk_pixbuf::prelude::*;
+            let loader = gtk::gdk_pixbuf::PixbufLoader::new();
+            loader.write(&png).map_err(|e| e.to_string())?;
+            loader.close().map_err(|e| e.to_string())?;
+            let pixbuf = loader.pixbuf().ok_or("gambar tidak bisa dibaca")?;
+            let clip = gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD);
+            clip.set_image(&pixbuf);
+            // Let a clipboard manager keep it after PDFee is closed.
+            use gtk::glib::translate::ToGlibPtr;
+            unsafe { gtk::ffi::gtk_clipboard_set_can_store(clip.to_glib_none().0, std::ptr::null(), 0) };
+            Ok::<(), String>(())
+        })();
+        let _ = tx.send(r);
     })
     .map_err(|e| e.to_string())?;
     rx.recv().map_err(|e| e.to_string())?
@@ -247,14 +309,28 @@ pub fn gtk_copy_files(paths: &[PathBuf]) -> Result<(), String> {
 }
 
 #[cfg(any(target_os = "windows", target_os = "macos"))]
-pub fn copy(_app: &tauri::AppHandle, path: PathBuf) -> Result<(), String> {
+pub fn copy_files(_app: &tauri::AppHandle, paths: Vec<PathBuf>) -> Result<(), String> {
     use clipboard_rs::{Clipboard, ClipboardContext};
     let ctx = ClipboardContext::new().map_err(|e| e.to_string())?;
-    ctx.set_files(vec![path.to_string_lossy().to_string()]).map_err(|e| e.to_string())
+    ctx.set_files(paths.iter().map(|p| p.to_string_lossy().to_string()).collect()).map_err(|e| e.to_string())
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+pub fn copy_image(_app: &tauri::AppHandle, png: Vec<u8>) -> Result<(), String> {
+    use clipboard_rs::common::RustImage;
+    use clipboard_rs::{Clipboard, ClipboardContext, RustImageData};
+    let ctx = ClipboardContext::new().map_err(|e| e.to_string())?;
+    let img = RustImageData::from_bytes(&png).map_err(|e| e.to_string())?;
+    ctx.set_image(img).map_err(|e| e.to_string())
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
-pub fn copy(_app: &tauri::AppHandle, _path: PathBuf) -> Result<(), String> {
+pub fn copy_files(_app: &tauri::AppHandle, _paths: Vec<PathBuf>) -> Result<(), String> {
+    Err("tidak didukung".into())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+pub fn copy_image(_app: &tauri::AppHandle, _png: Vec<u8>) -> Result<(), String> {
     Err("tidak didukung".into())
 }
 

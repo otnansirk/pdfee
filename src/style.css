@@ -404,6 +404,8 @@ body.dragover-side #sidebar { background: var(--drop-soft); }
   display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: 9px;
   background: var(--sel-soft); color: var(--sel); font-size: 12px; font-weight: 600;
 }
+.sel-bar { position: relative; }
+.sel-share-menu { right: auto; width: 290px; font-weight: 400; color: var(--text); }
 .sel-actions { display: flex; justify-content: space-between; }
 .sel-actions button { color: var(--text-2); background: var(--panel); box-shadow: var(--shadow-sm), 0 0 0 1px var(--line); }
 .sel-actions button:hover:not(:disabled) { color: var(--sel); background: var(--panel); }
@@ -598,6 +600,12 @@ html.no-anim, html.no-anim *, html.no-anim *::before, html.no-anim *::after { tr
 
 /* ---------- Menu "Alat" ---------- */
 .tools-wrap { position: relative; display: flex; }
+/* "Simpan PDF" split button */
+.save-wrap { position: relative; display: flex; }
+.save-wrap > #btn-save { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.save-wrap > #btn-save-more { padding: 7px 6px; border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: 1px solid rgba(255,255,255,.28); }
+#btn-save-more svg { width: 15px; height: 15px; display: block; }
+.save-menu { width: 290px; }
 #btn-tools .chev { width: 14px; height: 14px; margin-left: -3px; color: var(--text-3); }
 .tools-menu { top: calc(100% + 8px); bottom: auto; left: auto; right: 0; width: 300px; z-index: 60; }
 .menu button:disabled { opacity: .4; }
@@ -702,6 +710,8 @@ html.no-anim, html.no-anim *, html.no-anim *::before, html.no-anim *::after { tr
 .share-wrap { position: relative; display: flex; }
 .share-menu { width: 310px; }
 .share-menu .drag-item { cursor: grab; }
+.share-menu .share-back { align-items: center; margin-bottom: 2px; border-bottom: 1px solid var(--line); border-radius: 8px 8px 0 0; }
+.share-menu .share-back .ico { transform: rotate(90deg); }
 .share-menu .drag-item:active { cursor: grabbing; }
 .share-foot { display: flex; align-items: center; gap: 8px; margin: 4px 6px 2px; padding: 8px 4px 2px; border-top: 1px solid var(--line); font-size: 12px; color: var(--text-3); line-height: 1.4; }
 .share-foot.error { color: var(--accent); }

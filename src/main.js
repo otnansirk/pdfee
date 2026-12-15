@@ -159,6 +159,7 @@ function setDirty(v) {
   fn.classList.toggle("dirty", v && !!S.pdf);
   document.title = `${v ? "● " : ""}${S.name ? `${S.name} — ` : ""}PDFee`;
   $("#btn-save").disabled = !S.pdf;
+  $("#btn-save-more").disabled = !S.pdf;
   $("#btn-share").disabled = !S.pdf;
   $("#btn-undo").disabled = !S.undo.length;
   $("#btn-redo").disabled = !S.redo.length;
@@ -714,6 +715,8 @@ function clearPageSelection() {
 function updateSelBar() {
   const n = [...S.selPages].filter((id) => entryOf(id)).length;
   $("#sel-bar").classList.toggle("hidden", !n);
+  if (!n) $("#sel-share-menu").classList.add("hidden");
+  else if (!$("#sel-share-menu").classList.contains("hidden")) renderSelShareMenu();
   $("#sel-count").textContent = `${n} halaman dipilih`;
 }
 
@@ -2193,17 +2196,36 @@ async function prepareShare() {
   if (fresh && shareCache.key === key && shareCache.bytes === S.bytes) return shareCache;
   const out = await buildOutput();
   const path = await invoke("share_prepare", out.bytes, { headers: { "x-name": encodeURIComponent(name) } });
-  shareCache = { key, bytes: S.bytes, path, notes: outputNotes(out), at: Date.now() };
+  // out.bytes: the whole edited document, page i = S.pages[i] (for "Salin sebagai gambar")
+  shareCache = { key, bytes: S.bytes, path, out: out.bytes, notes: outputNotes(out), at: Date.now() };
   return shareCache;
 }
 
-function renderShareMenu(state, info = null) {
+/** Page numbers (1-based) for "Salin sebagai gambar": this page, the sidebar selection, all. */
+function copyImageChoices() {
+  const cur = Math.max(1, S.pages.findIndex((p) => p.id === S.currentPage) + 1);
+  const sel = S.pages.map((p, i) => (S.selPages.has(p.id) ? i + 1 : 0)).filter(Boolean);
+  return { cur, sel, all: S.pages.map((_, i) => i + 1) };
+}
+
+function renderShareMenu(state, info = null, view = "main") {
   const item = (act, icon, title, hint, cls = "") => `
     <button data-share="${act}" class="${cls}" ${state === "ready" ? "" : "disabled"}><i class="ico">${ICONS[icon]}</i><div><b>${title}</b>${hint ? `<span>${hint}</span>` : ""}</div></button>`;
+  if (view === "image") {
+    const { cur, sel, all } = copyImageChoices();
+    const files = (n) => `${n} file gambar`;
+    $("#share-menu").innerHTML = `
+      <button data-share="back" class="share-back"><i class="ico">${ICONS.chevron}</i><b>Salin sebagai gambar</b></button>
+      ${item("img-cur", "image", `Halaman ini (${cur})`, "1 gambar, siap ditempel")}
+      ${sel.length > 1 ? item("img-sel", "image", `Halaman terpilih (${sel.length})`, files(sel.length)) : ""}
+      ${all.length > 1 ? item("img-all", "image", `Semua halaman (${all.length})`, files(all.length)) : ""}`;
+    return;
+  }
   const items = [
     shareCaps.native && item("native", "share", "Bagikan ke aplikasi…",
       IS_MAC ? "AirDrop, Mail, Pesan, WhatsApp, dll." : "WhatsApp, Mail, Nearby Share, dll."),
-    item("copy", "copy", "Salin file", ""),
+    item("copy", "copy", "Salin file PDF", ""),
+    item("image", "image", "Salin sebagai gambar", "Halaman ini, terpilih, atau semua"),
     item("drag", "dragout", "Seret ke aplikasi lain", "Tahan & seret", "drag-item"),
     shareCaps.email && item("email", "mail", "Kirim lewat email", "Buka aplikasi email, PDF sudah terlampir"),
   ].filter(Boolean).join("");
@@ -2215,6 +2237,77 @@ function renderShareMenu(state, info = null) {
     error: `<div class="share-foot error">Gagal menyiapkan PDF: ${String(info?.message || info).replace(/[<>&]/g, "")}</div>`,
   }[state];
   $("#share-menu").innerHTML = warn + items + foot;
+}
+
+/**
+ * "Salin sebagai gambar". One page goes on the clipboard as image data (pastes anywhere);
+ * several pages as picture files (the clipboard holds only one image), which chat and email
+ * apps take as several pictures. Drawn from the shared output, so edits look as saved.
+ */
+async function copyAsImages(nums, out = shareCache?.out, indices = nums.map((n) => n - 1)) {
+  // nums: page numbers (for names and messages); indices: those pages inside `out`
+  if (!out) return;
+  try {
+    if (nums.length === 1) {
+      toast("Menyalin gambar…", false, 20000);
+      await renderPageImages(out, indices, { format: "png", dpi: 150 }, (_, png) => invoke("copy_image", png));
+      return toast(`Halaman ${nums[0]} disalin sebagai gambar`, false, 3000);
+    }
+    const paths = [];
+    await renderPageImages(out, indices, { format: "jpg", dpi: 150 }, async (i, jpg) => {
+      toast(`Menyiapkan gambar… ${i + 1} / ${nums.length}`, false, 60000);
+      const headers = { "x-name": encodeURIComponent(`${baseName()}-hal-${nums[i]}`) };
+      if (paths.length) headers["x-dir"] = encodeURIComponent(dirname(paths[0]));
+      paths.push(await invoke("share_prepare_image", jpg, { headers }));
+    });
+    await invoke("share_copy_files", { paths });
+    toast(`${paths.length} gambar disalin`, false, 3000);
+  } catch (e) {
+    console.error(e);
+    toast("Tidak bisa menyalin gambar.", true, 5000);
+  }
+}
+
+/**
+ * Share button of the sidebar selection bar: copy only the selected pages, as one PDF or as
+ * pictures, without opening the big Bagikan menu.
+ */
+function renderSelShareMenu() {
+  const n = selectedPageIds().length;
+  $("#sel-share-menu").innerHTML = `
+    <button data-selshare="pdf"><i class="ico">${ICONS.copy}</i><div><b>Salin sebagai PDF</b><span>${n} halaman jadi satu file PDF</span></div></button>
+    <button data-selshare="image"><i class="ico">${ICONS.image}</i><div><b>Salin sebagai gambar</b><span>${n > 1 ? `${n} file gambar` : "1 gambar, siap ditempel"}</span></div></button>`;
+}
+
+async function shareSelected(kind) {
+  $("#sel-share-menu").classList.add("hidden");
+  const ids = selectedPageIds();
+  if (!ids.length) return;
+  commitEditing();
+  await removalQueue;
+  const nums = S.pages.map((p, i) => (S.selPages.has(p.id) ? i + 1 : 0)).filter(Boolean);
+  let out;
+  try {
+    toast("Menyiapkan…", false, 20000);
+    out = await buildOutput(ids);
+  } catch (e) {
+    console.error(e);
+    return toast(saveErrorText(e), true, 6000);
+  }
+  const notes = outputNotes(out);
+  if (kind === "image") await copyAsImages(nums, out.bytes, nums.map((_, i) => i));
+  else {
+    try {
+      const name = `${baseName()}-halaman-${compactRanges(nums)}.pdf`;
+      const path = await invoke("share_prepare", out.bytes, { headers: { "x-name": encodeURIComponent(name) } });
+      await invoke("share_copy", { path });
+      toast(`${name} disalin`, false, 3000);
+    } catch (e) {
+      console.error(e);
+      return toast("Tidak bisa menyalin file.", true, 5000);
+    }
+  }
+  if (notes.length) setTimeout(() => toast(`Perhatian: ${notes.join("; ")}.`, true, 7000), 3000);
 }
 
 async function openShareMenu() {
@@ -2249,7 +2342,7 @@ async function shareAction(act) {
       url: path, mimeType: "application/pdf", title: name,
       position: { x: r.left + r.width / 2, y: r.bottom, preferredEdge: "top" },
     }).catch((e) => {
-      if (!/cancel/i.test(String(e))) toast("Jendela Bagikan tidak bisa dibuka. Coba “Salin file”.", true, 5000);
+      if (!/cancel/i.test(String(e))) toast("Jendela Bagikan tidak bisa dibuka. Coba “Salin file PDF”.", true, 5000);
     });
   } else if (act === "copy") {
     closeShareMenu();
@@ -2267,16 +2360,25 @@ async function shareAction(act) {
       toast("Membuka aplikasi email…", false, 3000);
     } catch (e) {
       console.error(e);
-      toast("Aplikasi email tidak bisa dibuka. Coba “Salin file”.", true, 5000);
+      toast("Aplikasi email tidak bisa dibuka. Coba “Salin file PDF”.", true, 5000);
     }
   } else if (act === "drag") {
     toast("Tahan item ini, lalu tarik ke jendela aplikasi tujuan.", false, 4000);
+  } else if (act === "image" || act === "back") {
+    renderShareMenu("ready", shareCache, act === "image" ? "image" : "main");
+  } else if (act.startsWith("img-")) {
+    const c = copyImageChoices();
+    closeShareMenu();
+    copyAsImages({ "img-cur": [c.cur], "img-sel": c.sel, "img-all": c.all }[act]);
   }
 }
 
 $("#btn-share").addEventListener("click", (e) => { e.stopPropagation(); openShareMenu(); });
 $("#share-menu").addEventListener("click", (e) => {
   const b = e.target.closest("[data-share]");
+  // switching between the main list and "Salin sebagai gambar" redraws the menu, which would
+  // detach the clicked button and make the outside-click handler close the menu
+  if (b && (b.dataset.share === "image" || b.dataset.share === "back")) e.stopPropagation();
   if (b && !b.disabled && !dragOut.started) shareAction(b.dataset.share);
 });
 // Drag out: start the system drag once the pointer moves with the button held down
@@ -2294,7 +2396,7 @@ $("#share-menu").addEventListener("pointermove", (e) => {
     .then(() => setTimeout(closeShareMenu, 300))
     .catch((err) => {
       console.error(err);
-      toast("Tidak bisa menyeret file. Coba “Salin file”.", true, 5000);
+      toast("Tidak bisa menyeret file. Coba “Salin file PDF”.", true, 5000);
     });
 });
 document.addEventListener("pointerup", () => {
@@ -2564,7 +2666,6 @@ async function saveAsImages() {
     // 1.jpg, 2.jpg… (original page numbers). Made only once the output is ready, see below.
     files = opt.pages.map((n) => ({ n, path: null }));
   }
-  let doc = null;
   try {
     toast("Menyiapkan…", false, 60000);
     const out = await buildOutput(files.map((f) => S.pages[f.n - 1].id));
@@ -2572,15 +2673,30 @@ async function saveAsImages() {
       where = await invoke("new_save_folder", { name: baseName() });
       for (const f of files) f.path = joinPath(where, `${f.n}.${ext}`);
     }
-    doc = await pdfjsLib.getDocument({ ...PDFJS_OPTS, data: out.bytes }).promise;
-    const canvas = document.createElement("canvas");
-    for (let i = 0; i < files.length; i++) {
+    await renderPageImages(out.bytes, files.map((_, i) => i), opt, async (i, bytes) => {
       toast(`Menyimpan gambar… ${i + 1} / ${files.length}`, false, 60000);
-      const page = await doc.getPage(i + 1); // the output holds only the chosen pages, in order
-      let scale = opt.dpi / 72;
+      await invoke("write_image", bytes, { headers: { "x-path": encodeURIComponent(files[i].path) } });
+    });
+    await reportSaved(where, out, files.length > 1 ? ` · ${files.length} gambar ${ext.toUpperCase()} di ${dirname(where).split(/[\\/]/).slice(-2).join("/")}` : "");
+  } catch (e) {
+    console.error(e);
+    toast(saveErrorText(e), true, 6000);
+  }
+}
+
+/**
+ * Draw pages of an output PDF (`bytes`, kept intact) as pictures, one after another.
+ * `indices`: 0-based pages of that PDF. `each(i, bytes)` gets the i-th picture's file bytes.
+ */
+async function renderPageImages(bytes, indices, { format, dpi }, each) {
+  const doc = await pdfjsLib.getDocument({ ...PDFJS_OPTS, data: bytes.slice() }).promise;
+  const canvas = document.createElement("canvas");
+  try {
+    for (let i = 0; i < indices.length; i++) {
+      const page = await doc.getPage(indices[i] + 1);
       const base = page.getViewport({ scale: 1 });
       // stay inside what a canvas can hold, also for posters and very long pages
-      scale = Math.min(scale, 12000 / Math.max(base.width, base.height), Math.sqrt(60e6 / (base.width * base.height)));
+      const scale = Math.min(dpi / 72, 12000 / Math.max(base.width, base.height), Math.sqrt(60e6 / (base.width * base.height)));
       const vp = page.getViewport({ scale });
       canvas.width = Math.floor(vp.width);
       canvas.height = Math.floor(vp.height);
@@ -2590,18 +2706,13 @@ async function saveAsImages() {
       // ENABLE: form fields and other annotations are painted into the picture
       await page.render({ canvasContext: ctx, viewport: vp, annotationMode: pdfjsLib.AnnotationMode.ENABLE }).promise;
       page.cleanup();
-      const blob = await new Promise((res) => canvas.toBlob(res, ext === "jpg" ? "image/jpeg" : "image/png", 0.92));
+      const blob = await new Promise((res) => canvas.toBlob(res, format === "jpg" ? "image/jpeg" : "image/png", 0.92));
       if (!blob) throw new Error("gambar terlalu besar");
-      const bytes = new Uint8Array(await blob.arrayBuffer());
-      await invoke("write_image", bytes, { headers: { "x-path": encodeURIComponent(files[i].path) } });
+      await each(i, new Uint8Array(await blob.arrayBuffer()));
     }
-    canvas.width = canvas.height = 0;
-    await reportSaved(where, out, files.length > 1 ? ` · ${files.length} gambar ${ext.toUpperCase()} di ${dirname(where).split(/[\\/]/).slice(-2).join("/")}` : "");
-  } catch (e) {
-    console.error(e);
-    toast(saveErrorText(e), true, 6000);
   } finally {
-    doc?.destroy();
+    canvas.width = canvas.height = 0;
+    doc.destroy();
   }
 }
 
@@ -2836,10 +2947,25 @@ $("#tools-menu").addEventListener("click", (e) => {
   const b = e.target.closest("[data-tool-act]");
   if (!b || b.disabled) return;
   $("#tools-menu").classList.add("hidden");
-  ({ search: openSearch, compress: openCompress, watermark: editWatermark, numbers: editPageNumbers, split: splitPdf, toimages: saveAsImages, protect: protectPdf, images: () => imagesToPdf(), about: () => aboutDialog(__APP_VERSION__) })[b.dataset.toolAct]();
+  ({ search: openSearch, compress: openCompress, watermark: editWatermark, numbers: editPageNumbers, split: splitPdf, images: () => imagesToPdf(), about: () => aboutDialog(__APP_VERSION__) })[b.dataset.toolAct]();
 });
+// "Simpan PDF" split button: the main part saves the PDF, the arrow opens the other ways.
+$("#btn-save-more").addEventListener("click", (e) => {
+  e.stopPropagation();
+  $("#tools-menu").classList.add("hidden");
+  closeShareMenu();
+  $("#save-menu").classList.toggle("hidden");
+});
+$("#save-menu").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-save-act]");
+  if (!b) return;
+  $("#save-menu").classList.add("hidden");
+  ({ pdf: () => savePdf(), images: saveAsImages, protect: protectPdf })[b.dataset.saveAct]();
+});
+
 document.addEventListener("pointerdown", (e) => {
   if (!e.target.closest(".tools-wrap")) $("#tools-menu").classList.add("hidden");
+  if (!e.target.closest(".save-wrap")) $("#save-menu").classList.add("hidden");
   if (!e.target.closest(".share-wrap") && !$("#share-menu").classList.contains("hidden")) closeShareMenu();
 });
 
@@ -3065,10 +3191,18 @@ $("#add-menu").addEventListener("click", (e) => {
 });
 document.addEventListener("pointerdown", (e) => {
   if (!e.target.closest(".add-wrap")) $("#add-menu").classList.add("hidden");
+  if (!e.target.closest("#sel-bar")) $("#sel-share-menu").classList.add("hidden");
   if (!e.target.closest("#sidebar")) S.sidebarActive = false;
 });
 $("#sel-bar").addEventListener("click", (e) => {
+  const opt = e.target.closest("[data-selshare]");
+  if (opt) return shareSelected(opt.dataset.selshare);
   const b = e.target.closest("[data-bulk]");
+  if (b?.dataset.bulk === "share") {
+    const m = $("#sel-share-menu");
+    if (m.classList.contains("hidden")) renderSelShareMenu();
+    return m.classList.toggle("hidden");
+  }
   if (b) bulkAction(b.dataset.bulk);
 });
 $("#btn-open").addEventListener("click", pickFile);
@@ -3111,6 +3245,8 @@ window.addEventListener("keydown", (e) => {
   if (mod && k === "0") { e.preventDefault(); return setZoom(fitZoom()); }
   if (e.key === "Escape") {
     if ($("#sign-dialog").open) return;
+    const openMenu = ["#save-menu", "#tools-menu"].map((m) => $(m)).find((m) => !m.classList.contains("hidden"));
+    if (openMenu) return openMenu.classList.add("hidden");
     if (SR.open && !S.selected && !S.editing) return closeSearch();
     if (S.editing) commitEditing();
     else if (S.selected) select(null);

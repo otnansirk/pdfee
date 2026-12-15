@@ -39,7 +39,7 @@
         <button id="btn-redo" class="icon-btn" data-tip="Ulangi · Ctrl+Shift+Z" disabled><i data-icon="redo"></i></button>
         <button id="btn-open" class="ghost" data-tip="Buka PDF · Ctrl+O"><i data-icon="open"></i><span>Buka</span></button>
         <div class="tools-wrap">
-          <button id="btn-tools" class="ghost" data-tip="Watermark, nomor halaman, pisah, simpan sebagai gambar, password, gambar ke PDF"><i data-icon="tools"></i><span>Alat</span><i data-icon="chevron" class="chev"></i></button>
+          <button id="btn-tools" class="ghost" data-tip="Watermark, nomor halaman, kompres, pisah, gambar ke PDF"><i data-icon="tools"></i><span>Alat</span><i data-icon="chevron" class="chev"></i></button>
           <div id="tools-menu" class="menu tools-menu hidden">
             <button data-tool-act="search" data-need-doc><i data-icon="search"></i><div><b>Cari teks</b><span>Temukan kata di dokumen · Ctrl+F</span></div></button>
             <button data-tool-act="watermark" data-need-doc><i data-icon="watermark"></i><div><b>Watermark</b><span>Teks atau logo di setiap halaman</span></div></button>
@@ -47,8 +47,6 @@
             <div class="menu-sep"></div>
             <button data-tool-act="compress" data-need-doc><i data-icon="compress"></i><div><b>Kompres PDF</b><span>Perkecil ukuran file</span></div></button>
             <button data-tool-act="split" data-need-doc><i data-icon="split"></i><div><b>Pisah PDF</b><span>Per halaman atau per rentang, jadi beberapa file</span></div></button>
-            <button data-tool-act="toimages" data-need-doc><i data-icon="image"></i><div><b>Simpan sebagai gambar</b><span>Tiap halaman jadi file JPG atau PNG</span></div></button>
-            <button data-tool-act="protect" data-need-doc><i data-icon="lock"></i><div><b>Simpan dengan password</b><span>Kunci PDF, enkripsi AES-256</span></div></button>
             <button data-tool-act="images"><i data-icon="image"></i><div><b>Gambar ke PDF</b><span>Foto JPG/PNG jadi halaman PDF</span></div></button>
             <div class="menu-sep"></div>
             <button data-tool-act="about"><i data-icon="logo"></i><div><b>Tentang PDFee</b><span>Versi, lisensi, dan privasi</span></div></button>
@@ -58,7 +56,15 @@
           <button id="btn-share" class="ghost" data-tip="Kirim ke WhatsApp, Telegram, email… tanpa menyimpan dulu" disabled><i data-icon="share"></i><span>Bagikan</span></button>
           <div id="share-menu" class="menu tools-menu share-menu hidden"></div>
         </div>
-        <button id="btn-save" class="primary" data-tip="Simpan sebagai PDF baru · Ctrl+S" disabled><i data-icon="save"></i><span>Simpan PDF</span></button>
+        <div class="save-wrap">
+          <button id="btn-save" class="primary" data-tip="Simpan sebagai PDF baru · Ctrl+S" disabled><i data-icon="save"></i><span>Simpan PDF</span></button>
+          <button id="btn-save-more" class="primary" data-tip="Pilihan simpan lainnya" aria-label="Pilihan simpan lainnya" disabled><i data-icon="chevron"></i></button>
+          <div id="save-menu" class="menu tools-menu save-menu hidden">
+            <button data-save-act="pdf"><i data-icon="save"></i><div><b>Simpan sebagai PDF</b><span>Ctrl+S</span></div></button>
+            <button data-save-act="protect"><i data-icon="lock"></i><div><b>Simpan dengan password…</b><span>PDF hanya bisa dibuka dengan password</span></div></button>
+            <button data-save-act="images"><i data-icon="image"></i><div><b>Simpan sebagai gambar…</b><span>Tiap halaman jadi file JPG atau PNG</span></div></button>
+          </div>
+        </div>
       </div>
     </header>
 
@@ -75,9 +81,11 @@
             <div class="sel-actions">
               <button data-bulk="rotr" class="icon-btn sm" data-tip="Putar halaman terpilih"><i data-icon="rotr"></i></button>
               <button data-bulk="extract" class="icon-btn sm" data-tip="Simpan halaman terpilih sebagai PDF baru"><i data-icon="extract"></i></button>
+              <button data-bulk="share" class="icon-btn sm" data-tip="Salin halaman terpilih sebagai PDF atau gambar"><i data-icon="share"></i></button>
               <button data-bulk="del" class="icon-btn sm danger" data-tip="Hapus halaman terpilih"><i data-icon="trash"></i></button>
               <button data-bulk="clear" class="icon-btn sm" data-tip="Batal pilih · Esc"><i data-icon="x"></i></button>
             </div>
+            <div id="sel-share-menu" class="menu sel-share-menu hidden"></div>
           </div>
           <div class="add-wrap">
             <button id="btn-add-page" class="ghost add-btn"><i data-icon="plus"></i><span>Tambah halaman</span></button>

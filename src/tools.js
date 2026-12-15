@@ -607,7 +607,7 @@ export function protectDialog() {
         <label class="chk"><input name="print" type="checkbox" checked /> Mencetak</label>
         <label class="chk"><input name="copy" type="checkbox" checked /> Menyalin teks</label>
       </div>
-      <p class="dlg-sub hint-line">Enkripsi AES-256. Simpan password ini baik-baik: file tidak bisa dibuka tanpanya, dan tidak ada cara memulihkannya.</p>
+      <p class="dlg-sub hint-line">Simpan password ini baik-baik: file tidak bisa dibuka tanpanya, dan tidak ada cara memulihkannya.</p>
     </div>`;
   return modal({
     icon: "lock", title: "Simpan dengan password", sub: "Salinan PDF yang hanya bisa dibuka dengan password",

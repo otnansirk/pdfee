@@ -284,7 +284,38 @@ fn share_caps() -> share::Caps {
 #[tauri::command]
 async fn share_copy(app: tauri::AppHandle, path: String) -> Result<(), String> {
     let p = share::check(&app, &path)?;
-    tauri::async_runtime::spawn_blocking(move || share::copy(&app, p)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || share::copy_files(&app, vec![p])).await.map_err(|e| e.to_string())?
+}
+
+/// "Salin sebagai gambar", several pages: write one page picture for sharing.
+/// Body: PNG/JPEG bytes. Headers `x-name` (file name without extension), `x-dir` (optional:
+/// the folder the first picture of this copy went to). Returns the picture's path.
+#[tauri::command]
+async fn share_prepare_image(app: tauri::AppHandle, request: Request<'_>) -> Result<String, String> {
+    let name = header(&request, "x-name")?;
+    let dir = header(&request, "x-dir").ok();
+    let data = body(&request)?.to_vec();
+    tauri::async_runtime::spawn_blocking(move || share::prepare_image(&app, dir.as_deref(), &name, &data))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Copy several shared files (the page pictures) to the clipboard at once.
+#[tauri::command]
+async fn share_copy_files(app: tauri::AppHandle, paths: Vec<String>) -> Result<(), String> {
+    let ps = paths.iter().map(|p| share::check(&app, p)).collect::<Result<Vec<_>, _>>()?;
+    tauri::async_runtime::spawn_blocking(move || share::copy_files(&app, ps)).await.map_err(|e| e.to_string())?
+}
+
+/// "Salin sebagai gambar", one page: put the picture on the clipboard as image data.
+/// Body: PNG bytes.
+#[tauri::command]
+async fn copy_image(app: tauri::AppHandle, request: Request<'_>) -> Result<(), String> {
+    let png = body(&request)?.to_vec();
+    if !png.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Err("data gambar tidak valid".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || share::copy_image(&app, png)).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -394,7 +425,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             read_file, prepare_pdf, redact_pdf, compress_pdf, write_file, write_image, initial_files, opened_files,
             draft_write, draft_read, draft_list, draft_delete, protect_pdf, read_image, existing_paths,
-            share_prepare, share_caps, share_copy, share_drag, share_email,
+            share_prepare, share_caps, share_copy, share_prepare_image, share_copy_files, copy_image, share_drag, share_email,
             stamp_save, stamp_list, stamp_read, stamp_delete, save_dir, new_save_folder
         ])
         .build(tauri::generate_context!())
