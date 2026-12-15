@@ -11,7 +11,7 @@ import { FONTS, LINE_HEIGHT, guessFont } from "./fonts.js";
 import { ICONS, hydrateIcons } from "./icons.js";
 import { setupStampMenu, customStampSize, HIGHLIGHT_COLORS } from "./stamps.js";
 import { loadWidgets, makeFieldEl, syncFieldEls } from "./forms.js";
-import { watermarkDialog, pageNumberDialog, splitDialog, protectDialog, imagesDialog, aboutDialog, customStampDialog } from "./tools.js";
+import { watermarkDialog, pageNumberDialog, splitDialog, protectDialog, imagesDialog, aboutDialog, customStampDialog, exportImagesDialog } from "./tools.js";
 import { decorItems, measureCss } from "./decor.js";
 import { addImagePages } from "./images.js";
 
@@ -598,7 +598,8 @@ function applyRemovals() {
 let observer;
 let renderGen = 0;
 
-function buildPages() {
+/** Rebuild the page views. `thumbs: false` keeps the sidebar as it is (zoom doesn't change it). */
+function buildPages({ thumbs = true } = {}) {
   renderGen++;
   const container = $("#pages");
   container.innerHTML = "";
@@ -623,7 +624,8 @@ function buildPages() {
     renderFormLayer(entry.id);
     renderDecor(entry.id, true);
   });
-  buildThumbs();
+  if (thumbs) buildThumbs();
+  else updateCurrentPage();
   refreshUi();
   if (SR.open) paintSearch();
 }
@@ -2056,7 +2058,7 @@ function setZoom(z, anchor) {
   const ax = anchor?.x ?? viewer.clientWidth / 2, ay = anchor?.y ?? viewer.clientHeight / 2;
   const cx = (viewer.scrollLeft + ax) / old, cy = (viewer.scrollTop + ay) / old;
   updateZoomUi();
-  buildPages();
+  buildPages({ thumbs: false }); // rebuilding the thumbnails here made the sidebar blink
   viewer.scrollLeft = cx * S.zoom - ax;
   viewer.scrollTop = cy * S.zoom - ay;
 }
@@ -2531,6 +2533,78 @@ async function splitPdf() {
   await reportSaved(dir, out, ` · ${files.length} file PDF`);
 }
 
+/**
+ * "Simpan sebagai gambar": one JPG/PNG per page. The pictures are drawn from the finished
+ * output (buildOutput), so signatures, stamps, watermark and redactions look exactly as in
+ * the saved PDF and nothing under a "Tutup Area" box ends up in the image.
+ */
+async function saveAsImages() {
+  if (!S.pdf) return;
+  commitEditing();
+  await removalQueue;
+  const current = Math.max(1, S.pages.findIndex((p) => p.id === S.currentPage) + 1);
+  const opt = await exportImagesDialog(S.pages.length, current);
+  if (!opt) return;
+  const ext = opt.format;
+  let files, where;
+  if (opt.pages.length === 1) {
+    const n = opt.pages[0];
+    const name = `${baseName()}-hal-${n}.${ext}`;
+    const dir = await saveDir();
+    const target = await saveDialog({
+      defaultPath: dir ? joinPath(dir, name) : name,
+      filters: [{ name: ext.toUpperCase(), extensions: ext === "jpg" ? ["jpg", "jpeg"] : ["png"] }],
+    });
+    if (!target) return;
+    const path = new RegExp(ext === "jpg" ? "\\.jpe?g$" : "\\.png$", "i").test(target) ? target : `${target}.${ext}`;
+    files = [{ n, path }];
+    where = path;
+  } else {
+    // Several pages: a new folder named after the document in the save folder, holding
+    // 1.jpg, 2.jpg… (original page numbers). Made only once the output is ready, see below.
+    files = opt.pages.map((n) => ({ n, path: null }));
+  }
+  let doc = null;
+  try {
+    toast("Menyiapkan…", false, 60000);
+    const out = await buildOutput(files.map((f) => S.pages[f.n - 1].id));
+    if (!where) {
+      where = await invoke("new_save_folder", { name: baseName() });
+      for (const f of files) f.path = joinPath(where, `${f.n}.${ext}`);
+    }
+    doc = await pdfjsLib.getDocument({ ...PDFJS_OPTS, data: out.bytes }).promise;
+    const canvas = document.createElement("canvas");
+    for (let i = 0; i < files.length; i++) {
+      toast(`Menyimpan gambar… ${i + 1} / ${files.length}`, false, 60000);
+      const page = await doc.getPage(i + 1); // the output holds only the chosen pages, in order
+      let scale = opt.dpi / 72;
+      const base = page.getViewport({ scale: 1 });
+      // stay inside what a canvas can hold, also for posters and very long pages
+      scale = Math.min(scale, 12000 / Math.max(base.width, base.height), Math.sqrt(60e6 / (base.width * base.height)));
+      const vp = page.getViewport({ scale });
+      canvas.width = Math.floor(vp.width);
+      canvas.height = Math.floor(vp.height);
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#fff"; // JPG has no transparency; PNG gets a white page too, like paper
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      // ENABLE: form fields and other annotations are painted into the picture
+      await page.render({ canvasContext: ctx, viewport: vp, annotationMode: pdfjsLib.AnnotationMode.ENABLE }).promise;
+      page.cleanup();
+      const blob = await new Promise((res) => canvas.toBlob(res, ext === "jpg" ? "image/jpeg" : "image/png", 0.92));
+      if (!blob) throw new Error("gambar terlalu besar");
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      await invoke("write_image", bytes, { headers: { "x-path": encodeURIComponent(files[i].path) } });
+    }
+    canvas.width = canvas.height = 0;
+    await reportSaved(where, out, files.length > 1 ? ` · ${files.length} gambar ${ext.toUpperCase()} di ${dirname(where).split(/[\\/]/).slice(-2).join("/")}` : "");
+  } catch (e) {
+    console.error(e);
+    toast(saveErrorText(e), true, 6000);
+  } finally {
+    doc?.destroy();
+  }
+}
+
 async function protectPdf() {
   if (!S.pdf) return;
   commitEditing();
@@ -2762,7 +2836,7 @@ $("#tools-menu").addEventListener("click", (e) => {
   const b = e.target.closest("[data-tool-act]");
   if (!b || b.disabled) return;
   $("#tools-menu").classList.add("hidden");
-  ({ search: openSearch, compress: openCompress, watermark: editWatermark, numbers: editPageNumbers, split: splitPdf, protect: protectPdf, images: () => imagesToPdf(), about: () => aboutDialog(__APP_VERSION__) })[b.dataset.toolAct]();
+  ({ search: openSearch, compress: openCompress, watermark: editWatermark, numbers: editPageNumbers, split: splitPdf, toimages: saveAsImages, protect: protectPdf, images: () => imagesToPdf(), about: () => aboutDialog(__APP_VERSION__) })[b.dataset.toolAct]();
 });
 document.addEventListener("pointerdown", (e) => {
   if (!e.target.closest(".tools-wrap")) $("#tools-menu").classList.add("hidden");

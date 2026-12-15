@@ -143,6 +143,29 @@ fn write_file(request: Request<'_>) -> Result<(), String> {
     })
 }
 
+/// Write one page exported as a picture ("Simpan sebagai gambar") to the `x-path` header.
+/// Only .png/.jpg files whose bytes really are PNG/JPEG; temp file + rename like `write_file`.
+#[tauri::command]
+fn write_image(request: Request<'_>) -> Result<(), String> {
+    let target = PathBuf::from(header(&request, "x-path")?);
+    let ext = target.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let data = body(&request)?;
+    let ok = match ext.as_str() {
+        "png" => data.starts_with(b"\x89PNG\r\n\x1a\n"),
+        "jpg" | "jpeg" => data.starts_with(&[0xFF, 0xD8, 0xFF]),
+        _ => return Err("Hanya bisa menyimpan gambar .png atau .jpg".into()),
+    };
+    if !ok {
+        return Err("data gambar tidak valid".into());
+    }
+    let tmp = target.with_extension(format!("{ext}.part"));
+    fs::write(&tmp, data).map_err(|e| e.to_string())?;
+    fs::rename(&tmp, &target).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        e.to_string()
+    })
+}
+
 /// Save one part of a draft. Headers `x-id` and `x-kind` (meta | state | pdf); body = data.
 #[tauri::command]
 async fn draft_write(app: tauri::AppHandle, request: Request<'_>) -> Result<(), String> {
@@ -284,6 +307,29 @@ fn save_dir(app: tauri::AppHandle) -> Result<String, String> {
     Ok(d.to_string_lossy().to_string())
 }
 
+/// Make a new folder `name` inside the save folder (Downloads/PDFee Desktop) for pages saved as
+/// pictures. Never reuses one: if the name is taken it becomes "name (2)", "name (3)"…,
+/// so nothing already there is overwritten. Returns the folder's path.
+#[tauri::command]
+fn new_save_folder(app: tauri::AppHandle, name: String) -> Result<String, String> {
+    let parent = PathBuf::from(save_dir(app)?);
+    let clean: String = name
+        .chars()
+        .map(|c| if c.is_control() || r#"/\:*?"<>|"#.contains(c) { '_' } else { c })
+        .collect();
+    let clean = clean.trim().trim_end_matches('.').to_string();
+    let base = if clean.is_empty() { "gambar".to_string() } else { clean };
+    for i in 1..1000 {
+        let dir = parent.join(if i == 1 { base.clone() } else { format!("{base} ({i})") });
+        match fs::create_dir(&dir) {
+            Ok(()) => return Ok(dir.to_string_lossy().to_string()),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    Err("Tidak bisa membuat folder baru".into())
+}
+
 /// Which of these paths already exist (to ask before overwriting split files).
 #[tauri::command]
 fn existing_paths(paths: Vec<String>) -> Vec<String> {
@@ -346,10 +392,10 @@ pub fn run() {
         })
         .manage(OpenedFiles::default())
         .invoke_handler(tauri::generate_handler![
-            read_file, prepare_pdf, redact_pdf, compress_pdf, write_file, initial_files, opened_files,
+            read_file, prepare_pdf, redact_pdf, compress_pdf, write_file, write_image, initial_files, opened_files,
             draft_write, draft_read, draft_list, draft_delete, protect_pdf, read_image, existing_paths,
             share_prepare, share_caps, share_copy, share_drag, share_email,
-            stamp_save, stamp_list, stamp_read, stamp_delete, save_dir
+            stamp_save, stamp_list, stamp_read, stamp_delete, save_dir, new_save_folder
         ])
         .build(tauri::generate_context!())
         .expect("error while running PDFee");

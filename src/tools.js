@@ -50,7 +50,14 @@ function modal({ icon, title, sub = "", body, okLabel, okIcon = "", danger = nul
     if (d) d.onclick = () => done("remove");
     dlg.addEventListener("close", () => resolve(result), { once: true });
     dlg.showModal();
-    form.querySelector("input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=range]), select")?.focus();
+    const first = form.querySelector("input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=range]), select");
+    first?.focus();
+    // No visible text field to start in: focus the form itself, not the first button (which
+    // showModal picks and draws a focus ring around, e.g. the first choice of a seg row).
+    if (document.activeElement !== first && !form.querySelector("[autofocus]")) {
+      form.tabIndex = -1;
+      form.focus();
+    }
   });
 }
 
@@ -337,6 +344,70 @@ export function splitDialog(total) {
 }
 
 // ---------------------------------------------------------------------------
+// Save as images: one picture per page
+// ---------------------------------------------------------------------------
+/** Pages (1-based, ascending, no repeats), format and resolution for "Simpan sebagai gambar". */
+export function exportImagesDialog(total, current) {
+  const st = { which: total > 1 ? "all" : "current", ranges: total > 1 ? `1-${total}` : "1", format: "jpg", dpi: 150 };
+  const body = `
+    <div class="tool-fields">
+      <div class="fld-l">Halaman
+        ${seg("which", [["current", `Halaman ini (${current})`], ["all", "Semua"], ["ranges", "Pilih"]], st.which)}
+      </div>
+      <label class="fld-l which-ranges hidden">Nomor halaman
+        <input name="ranges" value="${st.ranges}" placeholder="mis. 1-3, 5" />
+      </label>
+      <div class="fld-l">Format
+        ${seg("format", [["jpg", "JPG · file kecil"], ["png", "PNG · paling tajam"]], st.format)}
+      </div>
+      <div class="fld-l">Kualitas
+        ${seg("dpi", [[150, "Standar"], [300, "Tinggi"]], st.dpi)}
+      </div>
+      <div class="split-summary"></div>
+    </div>`;
+  return modal({
+    icon: "image", title: "Simpan sebagai gambar", sub: `${total} halaman · tiap halaman jadi satu file gambar`,
+    body, okLabel: "Simpan…", okIcon: "save",
+  }, (form, { error }) => {
+    const compute = () => {
+      if (st.which === "current") return [current];
+      if (st.which === "all") return Array.from({ length: total }, (_, i) => i + 1);
+      const set = new Set();
+      for (const [a, b] of parseRanges(st.ranges, total)) for (let n = a; n <= b; n++) set.add(n);
+      return [...set].sort((x, y) => x - y);
+    };
+    const show = () => {
+      form.querySelector(".which-ranges").classList.toggle("hidden", st.which !== "ranges");
+      const box = form.querySelector(".split-summary");
+      try {
+        const n = compute().length;
+        error("");
+        box.innerHTML = `<b>${n} file ${st.format.toUpperCase()}</b>`;
+      } catch {
+        box.innerHTML = ""; // the error is shown when the user submits
+      }
+    };
+    bindSeg(form, "which", (v) => { st.which = v; show(); });
+    bindSeg(form, "format", (v) => { st.format = v; show(); });
+    bindSeg(form, "dpi", (v) => { st.dpi = +v; });
+    form.addEventListener("input", (e) => {
+      if (e.target.name === "ranges") { st.ranges = e.target.value; show(); }
+    });
+    show();
+    return {
+      submit() {
+        try {
+          return { pages: compute(), format: st.format, dpi: st.dpi };
+        } catch (e) {
+          error(e.message);
+          return null;
+        }
+      },
+    };
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Password
 // ---------------------------------------------------------------------------
 const CREDITS = [
@@ -366,7 +437,7 @@ export function aboutDialog(version) {
         Kode sumber: <code>github.com/otnansirk/pdfee</code></p>
       <h4 class="about-h">Dibangun dengan</h4>
       <table class="about-credits">${CREDITS.map(([n, a, l]) => `
-        <tr><td><b>${n}</b></td><td>${a}</td><td>${l}</td></tr>`).join("")}
+        <tr><td><b>${n}</b><span>${a}</span></td><td>${l}</td></tr>`).join("")}
       </table>`,
   }, (form) => {
     form.querySelector('[data-act="cancel"]').style.display = "none";
