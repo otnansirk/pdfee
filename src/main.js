@@ -629,7 +629,7 @@ function buildPages({ thumbs = true } = {}) {
     if (old?.dataset.look && old.dataset.look === pageLook(entry)) {
       div.querySelector("canvas.render").replaceWith(old);
       if (old.dataset.zoom === String(S.zoom)) div.dataset.rendered = renderKey(entry); // still sharp
-    }
+    } else div.querySelector("canvas.render").classList.add("loading"); // shimmers until rendered
     container.appendChild(div);
     attachOverlay(div.querySelector(".overlay"), entry.id);
     observer.observe(div);
@@ -720,6 +720,7 @@ function buildThumbs() {
       const c = t.querySelector(".frame canvas");
       c.width = 300;
       c.height = Math.round((300 * vp.height) / vp.width);
+      c.classList.add("loading");
     }
     wrap.appendChild(t);
     if (old?.dataset.look !== pageLook(entry)) renderThumb(entry);
@@ -895,6 +896,7 @@ async function duplicatePages(ids) {
   pushUndo();
   const at = S.pages.indexOf(entries[entries.length - 1]) + 1;
   let first = 0;
+  const pending = showPendingCopies(entries);
   const srcs = await appendToDocument(async (base) => {
     first = base.getPageCount();
     const pages = await base.copyPages(base, entries.map((e) => e.src));
@@ -905,6 +907,9 @@ async function duplicatePages(ids) {
         S.removals.push({ ...r, page: first + k, key: r.key.replace(`${e.src}:`, `${first + k}:`) });
       }
     });
+  }).catch((err) => {
+    pending.forEach((el) => el.remove());
+    throw err;
   });
   const copies = entries.map((e, k) => {
     const copy = { id: newId("p"), src: srcs[k], rot: e.rot };
@@ -923,6 +928,39 @@ async function duplicatePages(ids) {
   buildPages();
   pageEl(copies[0].id)?.scrollIntoView({ behavior: "smooth", block: "start" });
   toast(copies.length === 1 ? tr("Halaman diduplikat sebagai halaman {n}.", { n: at + 1 }) : tr("{n} halaman diduplikat.", { n: copies.length }));
+}
+
+/**
+ * Placeholders for copies that are being made: they show up right away, in the page list and in
+ * the sidebar, shimmering until the real pages replace them (building the copy takes a moment).
+ */
+function showPendingCopies(entries) {
+  const made = [];
+  const last = entries[entries.length - 1].id;
+  let pageAt = pageEl(last);
+  let thumbAt = document.querySelector(`.thumb[data-id="${last}"]`);
+  for (const e of entries) {
+    const page = pageEl(e.id);
+    if (page && pageAt) {
+      const d = document.createElement("div");
+      d.className = "page pending";
+      d.style.width = page.style.width;
+      d.style.height = page.style.height;
+      d.innerHTML = `<canvas class="render loading"></canvas>`;
+      pageAt.after(d);
+      made.push((pageAt = d));
+    }
+    const shape = document.querySelector(`.thumb[data-id="${e.id}"] .frame canvas`);
+    if (shape && thumbAt) {
+      const t = document.createElement("div");
+      t.className = "thumb pending";
+      t.innerHTML = `<div class="frame"><canvas class="loading" width="${shape.width}" height="${shape.height}"></canvas></div><div class="num">&nbsp;</div>`;
+      thumbAt.after(t);
+      made.push((thumbAt = t));
+    }
+  }
+  made.find((el) => el.matches(".page"))?.scrollIntoView({ behavior: "smooth", block: "start" });
+  return made;
 }
 
 async function insertBlank(at = insertIndex()) {
@@ -1093,19 +1131,26 @@ function updateCurrentPage() {
   const viewer = $("#viewer");
   const mid = viewer.scrollTop + viewer.clientHeight / 3;
   let current = null, n = 0;
-  $$(".page").forEach((div, i) => {
+  $$(".page[data-id]").forEach((div, i) => {
     if (div.offsetTop <= mid) { current = div.dataset.id; n = i + 1; }
   });
   if (!current && S.pages.length) { current = S.pages[0].id; n = 1; }
   S.currentPage = current;
   $("#page-indicator").textContent = S.pages.length ? tr("Halaman {n} / {total}", { n, total: S.pages.length }) : "–";
   $$(".thumb").forEach((t) => t.classList.toggle("current", t.dataset.id === current));
+  // The sidebar follows only when the current page changes and its thumbnail is out of view.
+  // (Doing this on every scroll frame restarted the smooth scroll again and again: it jittered.)
+  if (current === followedPage) return;
+  followedPage = current;
   const ct = document.querySelector(".thumb.current");
   const list = $("#thumbs");
-  if (ct && (ct.offsetTop < list.scrollTop || ct.offsetTop + ct.offsetHeight > list.scrollTop + list.clientHeight)) {
-    list.scrollTo({ top: ct.offsetTop - 40, behavior: "smooth" });
-  }
+  if (!ct || list.matches(":hover")) return; // don't move the list under the mouse
+  const above = ct.offsetTop < list.scrollTop;
+  const below = ct.offsetTop + ct.offsetHeight > list.scrollTop + list.clientHeight;
+  if (above) list.scrollTo({ top: ct.offsetTop - 8 });
+  else if (below) list.scrollTo({ top: ct.offsetTop + ct.offsetHeight - list.clientHeight + 8 });
 }
+let followedPage = null;
 
 async function pageAction(id, action) {
   if (action === "dup") return duplicatePages([id]);

@@ -176,6 +176,14 @@ body.dragover:not(.no-doc) #viewer::after {
   animation: shimmer 1s infinite linear; pointer-events: none;
 }
 @keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+/* a page (or thumbnail) still being drawn: grey with a light sweeping across */
+canvas.loading {
+  background: linear-gradient(100deg, #eceef2 30%, #f7f8fa 50%, #eceef2 70%) !important;
+  background-size: 300% 100% !important; animation: shimmer 1.6s infinite linear;
+}
+:root[data-theme="dark"] canvas.loading { background-image: linear-gradient(100deg, #d9dce2 30%, #eceef2 50%, #d9dce2 70%) !important; }
+.thumb.pending { pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { canvas.loading { animation: none; } }
 .overlay.tool-text { cursor: text; }
 .overlay.tool-rect, .overlay.tool-draw { cursor: crosshair; }
 .overlay.tool-place, .overlay.tool-place * { cursor: none !important; }
