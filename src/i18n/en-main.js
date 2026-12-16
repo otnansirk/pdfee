@@ -73,7 +73,7 @@ export default {
   "Pilih File": "Choose file",
   "Pilih beberapa file sekaligus untuk menggabungkannya.": "Choose several files at once to merge them.",
   "Lanjutkan pekerjaan": "Continue where you left off",
-  "Semua diproses di komputer ini. Tidak ada koneksi internet.": "Everything is processed on this computer. No internet connection.",
+  "Semua diproses di komputer ini. Dokumen tidak pernah dikirim ke mana pun.": "Everything is processed on this computer. Your documents are never sent anywhere.",
 
   // ---- index.html: status bar
   "Diproses lokal · offline": "Processed locally · offline",

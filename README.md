@@ -63,8 +63,9 @@ xattr -dr com.apple.quarantine /Applications/PDFee.app
 
 ## Privasi
 
-- PDFee tidak punya akses internet: tidak ada analitik, tidak ada pembaruan otomatis, tidak ada upload.
-  Kebijakan keamanan aplikasi (CSP) memblokir semua koneksi keluar.
+- PDFee tidak mengirim dokumen ke mana pun: tidak ada analitik, tidak ada pembaruan otomatis, tidak ada upload.
+  Satu-satunya koneksi internet adalah saat Anda menekan **Cek update** di *Tentang PDFee*: aplikasi
+  menanyakan nomor versi terbaru ke GitHub. Kebijakan keamanan aplikasi (CSP) memblokir koneksi keluar lainnya.
 - File asli tidak pernah diubah; hasil edit selalu disimpan sebagai file baru.
 - Draft otomatis disimpan hanya di komputer Anda (folder data aplikasi, hanya bisa dibaca akun Anda).
   PDF yang dikunci password tidak pernah dibuat draft-nya.
@@ -122,8 +123,9 @@ The installers are **not code-signed yet**, so Windows and macOS warn you the fi
 
 ### Privacy
 
-No network access at all: no analytics, no auto-update, no uploads (outgoing connections are blocked by
-the app's Content Security Policy). Your original file is never modified. Drafts stay in your local app
+Your documents are never sent anywhere: no analytics, no auto-update, no uploads. The only internet
+connection is when you click **Check for updates** in *About PDFee*: the app asks GitHub for the latest
+version number. All other outgoing connections are blocked by the app's Content Security Policy. Your original file is never modified. Drafts stay in your local app
 data folder, readable only by your user account; password-protected PDFs are never drafted.
 
 ### Build from source

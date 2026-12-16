@@ -208,4 +208,13 @@ export default {
   "LUNAS": "PAID",
   "Stempel custom": "Custom stamp",
   "Shift+klik saat menempatkan untuk menempel berkali-kali.": "Shift+click while placing to place it several times.",
+
+  // ---- update check (About)
+  "Hanya memeriksa nomor versi terbaru di GitHub. Dokumen tidak pernah dikirim.": "Only checks the latest version number on GitHub. No document is ever sent.",
+  "Cek update": "Check for updates",
+  "Memeriksa…": "Checking…",
+  "Versi {v} tersedia.": "Version {v} is available.",
+  "Unduh": "Download",
+  "Anda sudah memakai versi terbaru.": "You have the latest version.",
+  "Tidak bisa memeriksa. Pastikan terhubung ke internet.": "Couldn't check. Make sure you're connected to the internet.",
 };

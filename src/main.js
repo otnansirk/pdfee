@@ -16,6 +16,7 @@ import { decorItems, measureCss } from "./decor.js";
 import { addImagePages } from "./images.js";
 import { pasFotoDialog } from "./pasfoto.js";
 import { t as tr, tp, tErr, lang, setLang, onLangChange, translateDom } from "./i18n.js";
+import { openUrl } from "@tauri-apps/plugin-opener";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -3163,6 +3164,28 @@ $("#btn-tools").addEventListener("click", (e) => {
   menu.querySelectorAll("[data-need-doc]").forEach((b) => (b.disabled = !S.pdf));
   menu.classList.toggle("hidden");
 });
+// Update check: only when "Cek update" is clicked in Tentang PDFee. It asks GitHub for the number
+// of the latest release (the only internet connection the app can make, see connect-src in
+// tauri.conf.json); nothing about the user or their documents is sent.
+async function checkUpdate() {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 10000);
+  try {
+    const res = await fetch("https://api.github.com/repos/otnansirk/pdfee/releases/latest", {
+      headers: { Accept: "application/vnd.github+json" }, signal: ctl.signal, credentials: "omit", referrerPolicy: "no-referrer",
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const latest = String((await res.json()).tag_name || "").replace(/^v/, "");
+    const num = (v) => v.split(/[.-]/).slice(0, 3).map((x) => parseInt(x, 10) || 0);
+    const [a, b] = [num(latest), num(__APP_VERSION__)];
+    const newer = a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+    return { latest, newer: newer > 0 };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+const openDownload = () => openUrl("https://pdfee.pages.dev/#unduh").catch(() => {});
+
 // Interface language: the ID | EN switch in the Alat menu (the menu stays open to show the result)
 const showLangSwitch = () => $$("#lang-switch [data-lang]").forEach((b) => b.classList.toggle("on", b.dataset.lang === lang()));
 showLangSwitch();
@@ -3175,7 +3198,7 @@ $("#tools-menu").addEventListener("click", (e) => {
   const b = e.target.closest("[data-tool-act]");
   if (!b || b.disabled) return;
   $("#tools-menu").classList.add("hidden");
-  ({ search: openSearch, compress: openCompress, watermark: editWatermark, numbers: editPageNumbers, split: splitPdf, images: () => imagesToPdf(), pasfoto: openPasFoto, about: () => aboutDialog(__APP_VERSION__) })[b.dataset.toolAct]();
+  ({ search: openSearch, compress: openCompress, watermark: editWatermark, numbers: editPageNumbers, split: splitPdf, images: () => imagesToPdf(), pasfoto: openPasFoto, about: () => aboutDialog(__APP_VERSION__, { checkUpdate, openDownload }) })[b.dataset.toolAct]();
 });
 // "Simpan PDF" split button: the main part saves the PDF, the arrow opens the other ways.
 $("#btn-save-more").addEventListener("click", (e) => {

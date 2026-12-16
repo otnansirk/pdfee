@@ -705,6 +705,11 @@ html.no-anim, html.no-anim *, html.no-anim *::before, html.no-anim *::after { tr
 .about-lead { margin: 0 0 10px; line-height: 1.5; }
 .about-meta { margin: 0 0 14px; color: var(--text-2); font-size: 13px; line-height: 1.6; }
 .about-meta code { font-size: 12px; }
+.about-update { display: flex; align-items: center; gap: 10px; margin: 0 0 16px; }
+.about-update .ico svg { width: 15px; height: 15px; }
+.about-upd-msg { font-size: 13px; color: var(--text-2); }
+.about-upd-msg.new { color: var(--text); font-weight: 600; }
+.about-upd-msg.err { color: var(--danger, #c0262d); }
 .about-h { margin: 0 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--text-2); }
 .about-credits { width: 100%; border-collapse: collapse; font-size: 13px; }
 .about-credits td { padding: 5px 0; border-top: 1px solid var(--line); vertical-align: top; }

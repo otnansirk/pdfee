@@ -414,6 +414,7 @@ pub fn run() {
     migrate_old_data();
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_sharekit::init())
         .setup(|app| {
             // Shared copies older than 24 hours are removed (see share.rs).

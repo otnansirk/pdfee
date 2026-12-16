@@ -432,9 +432,12 @@ const CREDITS = [
   ["YuNet ({pasfoto})", "Shiqi Yu {etal}", "MIT"],
 ];
 
-/** "Tentang PDFee": version, privacy promise, license, interface language and the libraries we ship. */
-export function aboutDialog(version) {
-  // Built as a function so a language switch can re-render the dialog in place.
+/**
+ * "Tentang PDFee": version, privacy promise, license, update check and the libraries we ship.
+ * env.checkUpdate() → { latest: "1.5.0", newer: bool } (asks GitHub, only when the button is clicked);
+ * env.openDownload() opens the download page in the browser.
+ */
+export function aboutDialog(version, env = {}) {
   const parts = () => ({
     sub: t("Versi {v}", { v: version }),
     ok: t("Tutup"),
@@ -442,6 +445,10 @@ export function aboutDialog(version) {
       <p class="about-lead">${t("Edit PDF sepenuhnya di komputer ini. Tidak ada dokumen yang dikirim ke server mana pun.")}</p>
       <p class="about-meta">${t("Perangkat lunak bebas, lisensi {license}.", { license: "<b>GPL-3.0-or-later</b>" })}<br>
         ${t("Kode sumber:")} <code>github.com/otnansirk/pdfee</code></p>
+      <div class="about-update">
+        <button type="button" class="ghost" data-update data-tip="${t("Hanya memeriksa nomor versi terbaru di GitHub. Dokumen tidak pernah dikirim.")}"><i class="ico">${ICONS.rotr}</i><span>${t("Cek update")}</span></button>
+        <span class="about-upd-msg"></span>
+      </div>
       <h4 class="about-h">${t("Dibangun dengan")}</h4>
       <table class="about-credits">${CREDITS.map(([n, a, l]) => {
         const fill = (x) => x.replace("{etal}", t("dkk.")).replace("{pasfoto}", t("pas foto"));
@@ -453,6 +460,31 @@ export function aboutDialog(version) {
   const p = parts();
   return modal({ icon: "logo", title: "PDFee — PDF Easy Editor", sub: p.sub, okLabel: p.ok, body: p.body }, (form) => {
     form.querySelector('[data-act="cancel"]').style.display = "none";
+    const btn = form.querySelector("[data-update]"), msg = form.querySelector(".about-upd-msg");
+    let found = null;
+    btn.onclick = async () => {
+      if (found) return env.openDownload?.();
+      btn.disabled = true;
+      msg.className = "about-upd-msg";
+      msg.textContent = t("Memeriksa…");
+      try {
+        const r = await env.checkUpdate();
+        if (r.newer) {
+          found = r.latest;
+          msg.classList.add("new");
+          msg.textContent = t("Versi {v} tersedia.", { v: r.latest });
+          btn.querySelector("span").textContent = t("Unduh");
+          btn.querySelector(".ico").innerHTML = ICONS.save;
+          btn.classList.replace("ghost", "primary");
+        } else {
+          msg.textContent = t("Anda sudah memakai versi terbaru.");
+        }
+      } catch {
+        msg.classList.add("err");
+        msg.textContent = t("Tidak bisa memeriksa. Pastikan terhubung ke internet.");
+      }
+      btn.disabled = false;
+    };
   });
 }
 
