@@ -427,6 +427,7 @@ const CREDITS = [
   ["tauri-plugin-sharekit", "Choochmeque", "MIT"],
   ["clipboard-rs", "ChurchTao", "MIT"],
   ["DejaVu fonts", "DejaVu team", "Bitstream Vera / Public domain"],
+  ["Open Sans, Crimson Text, Kalam", "Open Sans & Crimson Text Project Authors, Indian Type Foundry", "OFL-1.1"],
   ["ONNX Runtime", "Microsoft", "MIT"],
   ["MODNet ({pasfoto})", "Zhanghan Ke {etal}", "Apache-2.0"],
   ["YuNet ({pasfoto})", "Shiqi Yu {etal}", "MIT"],

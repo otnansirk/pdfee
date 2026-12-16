@@ -1,140 +1,99 @@
 # PDFee — PDF Easy Editor
 
-**Edit PDF di komputer sendiri. Tidak ada dokumen yang di-upload ke server mana pun.**
-*Edit PDFs on your own computer. Nothing is ever uploaded.* — [English below](#english)
+**Edit PDFs on your own computer. Nothing is ever uploaded.**
 
-PDFee adalah editor PDF gratis dan open source untuk Windows, macOS, dan Linux. Semua proses berjalan
-di komputer Anda, tanpa koneksi internet, jadi dokumen yang rahasia tetap aman.
+PDFee is a free, open-source PDF editor for Windows, macOS and Linux. Everything runs on your own
+computer and works offline, so confidential documents stay private. The app is available in English
+and Indonesian.
 
-## Fitur
+## Features
 
-- Tambah dan edit teks, coret bebas, stabilo, stempel, dan tanda tangan
-- **Tutup area / sensor permanen**: teks dan gambar di bawah kotak benar-benar dihapus dari file, bukan sekadar ditutupi
-- Isi formulir PDF
-- Atur halaman: putar, urutkan, hapus, gabung beberapa PDF, ambil sebagian halaman
-- Kompres PDF (3 tingkat)
-- Watermark (teks atau logo) dan nomor halaman
-- Pisah PDF jadi beberapa file
-- Simpan dengan password (enkripsi AES-256)
-- Gambar (JPG/PNG) ke PDF
-- Cari teks (Ctrl+F / ⌘F)
-- **Bagikan** langsung ke WhatsApp, Telegram, email, dll. tanpa menyimpan file dulu
-- Draft otomatis: pekerjaan yang belum disimpan bisa dilanjutkan nanti
-- Mode gelap
+- Add and edit text (6 fonts, bold/italic, left/center/right alignment), freehand drawing,
+  highlighter, stamps and signatures
+- **True redaction**: text and images under the box are removed from the file, not just covered
+- Fill in PDF forms
+- Organize pages: rotate, reorder, delete, duplicate, merge several PDFs, extract pages
+- Compress PDFs (3 levels)
+- Watermark (text or logo) and page numbers
+- Split a PDF into several files
+- Save with a password (AES-256 encryption)
+- Images (JPG/PNG) to PDF, and pages to images
+- **ID photo**: make passport/ID photos in standard sizes with a new background color
+- Text search (Ctrl+F / ⌘F)
+- **Share** straight to WhatsApp, Telegram, email… without saving a file first
+- Automatic drafts: unsaved work can be continued later
+- Dark mode
 
-## Unduh
+## Download
 
-Unduh di website **[pdfee.pages.dev](https://pdfee.pages.dev/)**, atau di halaman
-**[Releases](https://github.com/otnansirk/pdfee/releases/latest)**.
+Get it from the website **[pdfee.pages.dev](https://pdfee.pages.dev/)** or from the
+**[Releases](https://github.com/otnansirk/pdfee/releases/latest)** page.
 
-| Sistem | File yang diunduh |
+| System | File to download |
 |---|---|
-| Windows 10 / 11 | `PDFee_…_x64-setup.exe` (disarankan) atau `PDFee_…_x64_en-US.msi` |
-| macOS 10.15 ke atas (Apple Silicon & Intel) — **beta** | `PDFee_…_universal.dmg` |
+| Windows 10 / 11 | `PDFee_…_x64-setup.exe` (recommended) or `PDFee_…_x64_en-US.msi` |
+| macOS 10.15+ (Apple Silicon & Intel) — **beta** | `PDFee_…_universal.dmg` |
 | Ubuntu 22.04+, Debian 12+, Linux Mint | `pdfee_…_amd64.deb` |
 | Fedora, openSUSE | `pdfee-….x86_64.rpm` |
-| Linux lain | `pdfee_…_amd64.AppImage` |
+| Other Linux | `pdfee_…_amd64.AppImage` |
 
-### Peringatan saat pertama kali dibuka
+### Warnings the first time you open it
 
-Installer PDFee **belum ditandatangani secara digital** (code signing berbayar). Karena itu Windows dan
-macOS menampilkan peringatan saat pertama kali dibuka. Ini normal untuk aplikasi open source kecil;
-kode lengkapnya bisa Anda periksa di repo ini, dan installer dibuat otomatis oleh GitHub Actions dari kode tersebut.
+The installers are **not code-signed yet** (code signing is paid), so Windows and macOS show a warning
+the first time. This is normal for small open-source apps: the full source code is in this repository,
+and the installers are built from it automatically by GitHub Actions.
 
-**Windows (SmartScreen)** — muncul "Windows protected your PC":
-1. Klik **More info** (Info selengkapnya).
-2. Klik **Run anyway** (Tetap jalankan).
+**Windows (SmartScreen)**: "Windows protected your PC" appears:
+1. Click **More info**.
+2. Click **Run anyway**.
 
-**macOS (Gatekeeper)** — muncul "PDFee can't be opened" / "Apple could not verify…":
-1. Buka DMG, seret **PDFee** ke folder **Applications**.
-2. Buka PDFee sekali (akan ditolak), lalu tutup pesannya.
-3. Buka **System Settings → Privacy & Security**, gulir ke bawah, klik **Open Anyway**, lalu masukkan password Mac.
-4. Mulai sekarang PDFee terbuka seperti biasa.
+**macOS (Gatekeeper)**: "PDFee can't be opened" / "Apple could not verify…" appears:
+1. Open the DMG and drag **PDFee** to the **Applications** folder.
+2. Open PDFee once (it will be refused), then close the message.
+3. Open **System Settings → Privacy & Security**, scroll down, click **Open Anyway** and enter your Mac password.
+4. From now on PDFee opens normally.
 
-Jika tombol itu tidak muncul, jalankan di Terminal:
+If that button doesn't appear, run this in Terminal:
 ```sh
 xattr -dr com.apple.quarantine /Applications/PDFee.app
 ```
 
-> Versi macOS masih **beta** karena belum diuji di banyak Mac. Laporkan masalah di [Issues](https://github.com/otnansirk/pdfee/issues).
+> The macOS version is still **beta** because it hasn't been tested on many Macs yet. Please report
+> problems in [Issues](https://github.com/otnansirk/pdfee/issues).
 
-**Linux** — `.deb`: klik dua kali atau `sudo apt install ./pdfee_…_amd64.deb`.
-`.AppImage`: klik kanan → Properties → izinkan dijalankan, atau `chmod +x pdfee_…AppImage`.
+**Linux**: `.deb`: double-click it, or run `sudo apt install ./pdfee_…_amd64.deb`.
+`.AppImage`: right-click → Properties → allow executing, or run `chmod +x pdfee_…AppImage`.
 
-## Privasi
+## Privacy
 
-- PDFee tidak mengirim dokumen ke mana pun: tidak ada analitik, tidak ada pembaruan otomatis, tidak ada upload.
-  Satu-satunya koneksi internet adalah saat Anda menekan **Cek update** di *Tentang PDFee*: aplikasi
-  menanyakan nomor versi terbaru ke GitHub. Kebijakan keamanan aplikasi (CSP) memblokir koneksi keluar lainnya.
-- File asli tidak pernah diubah; hasil edit selalu disimpan sebagai file baru.
-- Draft otomatis disimpan hanya di komputer Anda (folder data aplikasi, hanya bisa dibaca akun Anda).
-  PDF yang dikunci password tidak pernah dibuat draft-nya.
-- **Bagikan** tidak mengirim apa pun sendiri: PDF diserahkan ke aplikasi yang Anda pilih (WhatsApp, Telegram,
-  email…). Salinan sementaranya dihapus otomatis setelah 24 jam. Di Linux letaknya di
-  `~/Downloads/PDFee Desktop/.cache` supaya bisa dibaca aplikasi Snap/Flatpak seperti Telegram; di Windows/Mac
-  di folder cache PDFee.
+- PDFee never sends your documents anywhere: no analytics, no automatic updates, no uploads.
+  The only internet connection is when you click **Check for updates** in *About PDFee*: the app asks
+  GitHub for the latest version number. The app's Content Security Policy (CSP) blocks all other
+  outgoing connections.
+- Your original file is never modified; edits are always saved as a new file.
+- Drafts are stored only on your computer (in the app's data folder, readable only by your user account).
+  Password-protected PDFs are never drafted.
+- **Share** doesn't send anything by itself: the PDF is handed to the app you choose (WhatsApp, Telegram,
+  email…). Its temporary copy is deleted automatically after 24 hours. On Linux it is kept in
+  `~/Downloads/PDFee Desktop/.cache` so Snap/Flatpak apps such as Telegram can read it; on Windows/macOS
+  it is in PDFee's cache folder.
 
-## Build dari kode sumber
+## Build from source
 
-Butuh [Node.js 20+](https://nodejs.org), [Rust](https://rustup.rs), dan
-[dependensi sistem Tauri](https://v2.tauri.app/start/prerequisites/).
+Requires [Node.js 20+](https://nodejs.org), [Rust](https://rustup.rs) and the
+[Tauri system dependencies](https://v2.tauri.app/start/prerequisites/).
 
 ```sh
 npm ci
-npm run tauri dev      # jalankan versi pengembangan
-npm run tauri build    # buat installer di src-tauri/target/release/bundle/
-npm run test:smoke     # tes inti (export, sensor, kompres, password)
+npm run tauri dev      # run the development version
+npm run tauri build    # build the installers in src-tauri/target/release/bundle/
+npm run test:smoke     # core tests (export, redaction, compression, passwords)
 ```
 
-## Lisensi
+## License
 
-PDFee adalah perangkat lunak bebas berlisensi [GPL-3.0-or-later](LICENSE).
-Dibangun dengan pdf.js (Apache-2.0), pdf-lib dan fontkit (MIT), lopdf (MIT), image (MIT/Apache-2.0),
-Tauri (MIT/Apache-2.0), drag (MIT/Apache-2.0), tauri-plugin-sharekit (MIT), clipboard-rs (MIT), dan font DejaVu (lisensi Bitstream Vera / public domain).
-
----
-
-<a id="english"></a>
-## English
-
-PDFee is a free, open-source PDF editor for Windows, macOS and Linux. Everything runs on your own
-computer with no internet connection, so confidential documents stay private.
-
-**Features:** add and edit text, freehand drawing, highlighter, stamps and signatures; **true redaction**
-(content under the box is removed from the file, not just covered); fill PDF forms; rotate, reorder,
-delete, merge and extract pages; compress (3 levels); watermark and page numbers; split; save with a
-password (AES-256); images to PDF; text search; **share** straight to WhatsApp, Telegram, email… without
-saving a file first; automatic drafts; dark mode.
-
-### Download
-
-Get it from the website **[pdfee.pages.dev](https://pdfee.pages.dev/)** or from
-**[Releases](https://github.com/otnansirk/pdfee/releases/latest)**
-(see the table above for which file to pick). The macOS build is **beta**.
-
-### Opening it the first time
-
-The installers are **not code-signed yet**, so Windows and macOS warn you the first time.
-
-- **Windows SmartScreen** ("Windows protected your PC"): click **More info → Run anyway**.
-- **macOS Gatekeeper** ("PDFee can't be opened"): drag PDFee to Applications, try to open it once,
-  then go to **System Settings → Privacy & Security** and click **Open Anyway**.
-  Or run `xattr -dr com.apple.quarantine /Applications/PDFee.app` in Terminal.
-
-### Privacy
-
-Your documents are never sent anywhere: no analytics, no auto-update, no uploads. The only internet
-connection is when you click **Check for updates** in *About PDFee*: the app asks GitHub for the latest
-version number. All other outgoing connections are blocked by the app's Content Security Policy. Your original file is never modified. Drafts stay in your local app
-data folder, readable only by your user account; password-protected PDFs are never drafted.
-
-### Build from source
-
-Requires Node.js 20+, Rust and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
-Run `npm ci`, then `npm run tauri dev` or `npm run tauri build`. `npm run test:smoke` runs the core tests.
-
-### License
-
-[GPL-3.0-or-later](LICENSE). Third-party components: pdf.js (Apache-2.0), pdf-lib and fontkit (MIT),
-lopdf (MIT), image (MIT/Apache-2.0), Tauri (MIT/Apache-2.0), drag (MIT/Apache-2.0), tauri-plugin-sharekit (MIT),
-clipboard-rs (MIT), DejaVu fonts (Bitstream Vera / public domain).
+PDFee is free software licensed under [GPL-3.0-or-later](LICENSE).
+Built with pdf.js (Apache-2.0), pdf-lib and fontkit (MIT), lopdf (MIT), image (MIT/Apache-2.0),
+Tauri (MIT/Apache-2.0), drag (MIT/Apache-2.0), tauri-plugin-sharekit (MIT), clipboard-rs (MIT),
+ONNX Runtime (MIT), MODNet (Apache-2.0) and YuNet (MIT) for ID photos, DejaVu fonts
+(Bitstream Vera / public domain), and the Open Sans, Crimson Text and Kalam fonts (SIL OFL 1.1).

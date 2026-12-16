@@ -1,6 +1,17 @@
 /* Same Unicode fallback font that is embedded in saved PDFs, so the screen matches the file. */
 @font-face { font-family: "DocsFallback"; src: url("/fonts/DejaVuSans.ttf"); font-weight: normal; }
 @font-face { font-family: "DocsFallback"; src: url("/fonts/DejaVuSans-Bold.ttf"); font-weight: bold; }
+/* extra text fonts (public/fonts/README.txt) */
+@font-face { font-family: "PDFee Open Sans"; src: url("/fonts/OpenSans-Regular.ttf"); font-weight: normal; font-style: normal; }
+@font-face { font-family: "PDFee Open Sans"; src: url("/fonts/OpenSans-Bold.ttf"); font-weight: bold; font-style: normal; }
+@font-face { font-family: "PDFee Open Sans"; src: url("/fonts/OpenSans-Italic.ttf"); font-weight: normal; font-style: italic; }
+@font-face { font-family: "PDFee Open Sans"; src: url("/fonts/OpenSans-BoldItalic.ttf"); font-weight: bold; font-style: italic; }
+@font-face { font-family: "PDFee Crimson Text"; src: url("/fonts/CrimsonText-Regular.ttf"); font-weight: normal; font-style: normal; }
+@font-face { font-family: "PDFee Crimson Text"; src: url("/fonts/CrimsonText-Bold.ttf"); font-weight: bold; font-style: normal; }
+@font-face { font-family: "PDFee Crimson Text"; src: url("/fonts/CrimsonText-Italic.ttf"); font-weight: normal; font-style: italic; }
+@font-face { font-family: "PDFee Crimson Text"; src: url("/fonts/CrimsonText-BoldItalic.ttf"); font-weight: bold; font-style: italic; }
+@font-face { font-family: "PDFee Kalam"; src: url("/fonts/Kalam-Regular.ttf"); font-weight: normal; font-style: normal; }
+@font-face { font-family: "PDFee Kalam"; src: url("/fonts/Kalam-Bold.ttf"); font-weight: bold; font-style: normal; }
 
 :root {
   --bg: #f3f4f7;
@@ -195,7 +206,7 @@ canvas.loading {
 .overlay:not(.tool-draw) .obj { cursor: move; }
 .obj.sel::before { box-shadow: 0 0 0 1.5px var(--sel); }
 .obj.dragging { opacity: .9; z-index: 10; }
-.obj.text { white-space: pre; line-height: 1.2; min-width: 6px; min-height: 1em; outline: none; }
+.obj.text { white-space: pre; line-height: 1.2; min-width: 6px; min-height: 1em; outline: none; font-synthesis: none; font-kerning: none; font-variant-ligatures: none; }
 .obj.text.editing { cursor: text; user-select: text; caret-color: var(--sel); }
 .obj.text.editing::before { box-shadow: 0 0 0 1.5px var(--sel); background: rgba(47,107,255,.04); }
 .obj.image img { width: 100%; height: 100%; display: block; pointer-events: none; }
@@ -238,6 +249,7 @@ canvas.loading {
   font: inherit; border: 1px solid var(--line-strong); border-radius: 7px; padding: 4px 6px; background: var(--input); color: var(--text);
 }
 .ctxbar input[type="number"] { width: 54px; }
+.ctxbar select.font-pick { width: 118px; }
 .ctxbar .label { font-size: 12px; color: var(--text-3); padding: 0 4px; }
 .ctxbar input[type="range"] { width: 90px; }
 .swatches { display: flex; gap: 5px; align-items: center; padding: 0 2px; }

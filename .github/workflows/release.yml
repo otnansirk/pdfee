@@ -70,16 +70,12 @@ jobs:
             🌐 Website & guide: https://pdfee.pages.dev/
 
             ### What's new
-            - **English and Indonesian**: the app follows your system language. Switch any time
-              under Tools → Language; it changes right away, no restart needed.
-            - **Check for updates**: in About PDFee. This is the only time the app goes online, it
-              only asks GitHub for the latest version number, and only when you click it.
-              Your documents never leave your computer.
-            - The app version is shown in the Tools menu.
-            - Smoother page handling: no more blinking or squashed thumbnails when you zoom, rotate,
-              move or duplicate pages. New pages show a loading placeholder until they are ready,
-              and the sidebar no longer jitters while you scroll.
-            - Cleaner action bar for selected pages.
+            - **Text alignment**: align multi-line text left, center or right.
+            - **More fonts**: Open Sans, Crimson Text and Kalam (handwriting style), next to
+              Helvetica, Times and Courier. The font list shows each font in its own style.
+              The fonts are included in the app (works offline) and embedded in the saved PDF,
+              so it looks the same on every computer.
+            - Text on screen now has exactly the same spacing as in the saved PDF.
 
             ### Download
             | System | File |

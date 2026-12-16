@@ -7,7 +7,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import { buildPdf, rectToUserSpace, hexToBytes } from "./export.js";
 import { setupSignatureDialog } from "./signature.js";
-import { FONTS, LINE_HEIGHT, guessFont } from "./fonts.js";
+import { FONTS, LINE_HEIGHT, guessFont, fontOf, hasItalic, styleKey } from "./fonts.js";
 import { ICONS, hydrateIcons } from "./icons.js";
 import { setupStampMenu, customStampSize, HIGHLIGHT_COLORS } from "./stamps.js";
 import { loadWidgets, makeFieldEl, syncFieldEls } from "./forms.js";
@@ -80,7 +80,7 @@ const S = {
   undo: [],
   redo: [],
   textCache: new Map(),
-  style: { font: "Helvetica", size: 12, color: "#111111", bold: false, italic: false, inkColor: "#1a3fb0", inkWidth: 2, rectColor: "#ffffff", hlColor: "#fff176" },
+  style: { font: "Helvetica", size: 12, color: "#111111", bold: false, italic: false, align: "left", inkColor: "#1a3fb0", inkWidth: 2, rectColor: "#ffffff", hlColor: "#fff176" },
 };
 let uid = 1;
 const newId = (p) => `${p}${uid++}`;
@@ -1245,13 +1245,20 @@ function makeObjEl(o) {
   el.style.top = `${o.y * z}px`;
   if (o.type === "text") {
     el.textContent = o.str;
+    const st = styleKey(o);
     Object.assign(el.style, {
-      fontFamily: FONTS[o.font].css,
+      fontFamily: fontOf(o).css,
       fontSize: `${o.size * z}px`,
-      fontWeight: o.bold ? "bold" : "normal",
-      fontStyle: o.italic ? "italic" : "normal",
+      fontWeight: st.includes("b") ? "bold" : "normal",
+      fontStyle: st.includes("i") ? "italic" : "normal",
+      textAlign: o.align || "left",
       color: o.color,
     });
+    // a bundled font may still be loading: measure the box again once it is there
+    if (fontOf(o).files) {
+      const spec = `${el.style.fontStyle} ${el.style.fontWeight} 16px ${fontOf(o).css}`;
+      if (!document.fonts.check(spec)) document.fonts.load(spec).then(() => measureText(o, el));
+    }
   } else {
     el.style.width = `${o.w * z}px`;
     el.style.height = `${o.h * z}px`;
@@ -1490,7 +1497,7 @@ async function editExistingText(pageId, it, div) {
   // old text removed is rendered in the background and swapped in when ready.
   const t = {
     id: newId("o"), page: pageId, type: "text", fromText: it.key,
-    x: it.x, y: it.baseline - it.size * FONTS[it.font].baseline,
+    x: it.x, y: it.baseline - it.size * fontOf(it).baseline,
     str: it.str, size: Math.round(it.size * 10) / 10, font: it.font, bold: it.bold, italic: it.italic,
     color: fg, w: it.w, h: it.size * LINE_HEIGHT,
   };
@@ -2136,14 +2143,17 @@ function buildCtxbar() {
   const src = o || { ...S.style, color: { ink: S.style.inkColor, rect: S.style.rectColor, highlight: S.style.hlColor }[kind] ?? S.style.color, width: S.style.inkWidth };
   let html = "";
   if (kind === "text") {
-    html += `<select data-k="font">${Object.keys(FONTS).map((f) =>
-      `<option value="${f}" ${src.font === f ? "selected" : ""}>${{ Helvetica: "Sans", Times: "Serif", Courier: "Mono" }[f]}</option>`).join("")}</select>
+    const font = FONTS[src.font] ? src.font : "Helvetica";
+    html += `<select data-k="font" class="font-pick" data-tip="${tr("Font")}" style="font-family:${FONTS[font].css.replaceAll("'", "&quot;")}">${Object.entries(FONTS).map(([f, d]) =>
+      `<option value="${f}" ${font === f ? "selected" : ""} style="font-family:${d.css.replaceAll("'", "&quot;")}">${d.label}</option>`).join("")}</select>
       <button data-act="size-" data-tip="${tr("Perkecil huruf")}">${ICONS.minus}</button>
       <input type="number" data-k="size" min="4" max="200" step="0.5" value="${src.size}"/>
       <button data-act="size+" data-tip="${tr("Perbesar huruf")}">${ICONS.plus}</button>
       <span class="ctx-sep"></span>
       <button data-act="bold" class="${src.bold ? "on" : ""}" data-tip="${tr("Tebal huruf")}">${ICONS.bold}</button>
-      <button data-act="italic" class="${src.italic ? "on" : ""}" data-tip="${tr("Miring")}">${ICONS.italic}</button>
+      <button data-act="italic" class="${src.italic && hasItalic(font) ? "on" : ""}" data-tip="${hasItalic(font) ? tr("Miring") : tr("Font ini tidak punya huruf miring")}" ${hasItalic(font) ? "" : "disabled"}>${ICONS.italic}</button>
+      <span class="ctx-sep"></span>
+      ${["left", "center", "right"].map((a) => `<button data-act="align" data-align="${a}" class="${(src.align || "left") === a ? "on" : ""}" data-tip="${tr({ left: "Rata kiri", center: "Rata tengah", right: "Rata kanan" }[a])}">${ICONS[`align_${a}`]}</button>`).join("")}
       <span class="ctx-sep"></span>${swatchesHtml(src.color, "color")}`;
   } else if (kind === "ink") {
     html += `${swatchesHtml(src.color, "color")}<span class="ctx-sep"></span>
@@ -2197,9 +2207,9 @@ function positionCtxbar() {
 
 function setStyleOrObj(key, value) {
   const o = S.selected && objById(S.selected);
-  const styleKey = (kind) => (key === "color" ? { ink: "inkColor", rect: "rectColor", text: "color", highlight: "hlColor" }[kind] : key === "width" ? "inkWidth" : key);
+  const prop = (kind) => (key === "color" ? { ink: "inkColor", rect: "rectColor", text: "color", highlight: "hlColor" }[kind] : key === "width" ? "inkWidth" : key);
   const kind = o ? o.type : { text: "text", draw: "ink", rect: "rect", highlight: "highlight" }[S.tool];
-  if (kind && kind !== "image") S.style[styleKey(kind)] = value;
+  if (kind && kind !== "image") S.style[prop(kind)] = value;
   if (o) applyProp((x) => (x[key] = value));
   else buildCtxbar();
 }
@@ -2219,6 +2229,7 @@ function bindCtxbar() {
       case "size+": return setStyleOrObj("size", Math.min(200, Math.round((src.size + 1) * 2) / 2));
       case "bold": return setStyleOrObj("bold", !src.bold);
       case "italic": return setStyleOrObj("italic", !src.italic);
+      case "align": return setStyleOrObj("align", b.dataset.align);
       case "front": return o && bringFront(o);
       case "dup": return o && duplicate(o);
       case "del": return deleteSelected();
@@ -3128,7 +3139,7 @@ function closeSearch() {
 
 /** Box of characters a..b of a text run, measured with the matching screen font. */
 function partRect(it, a, b) {
-  const css = (FONTS[it.font] || FONTS.Helvetica).css;
+  const css = fontOf(it).css;
   const full = measureCss(it.str, it.size, it.bold, css) || 1;
   const k = it.w / full;
   const x0 = it.x + measureCss(it.str.slice(0, a), it.size, it.bold, css) * k;
@@ -3331,6 +3342,12 @@ function bindTooltips() {
 // ---------------------------------------------------------------------------
 hydrateIcons();
 translateDom();
+// load the extra text fonts ahead (small, local): text boxes then have their final size at once
+setTimeout(() => {
+  for (const d of Object.values(FONTS).filter((d) => d.files)) {
+    for (const k of Object.keys(d.files)) document.fonts.load(`${k.includes("i") ? "italic" : "normal"} ${k.includes("b") ? "bold" : "normal"} 16px ${d.css}`).catch(() => {});
+  }
+}, 1500);
 const macKeys = () => { if (IS_MAC) $$(".menu span").forEach((el) => (el.textContent = keys(el.textContent))); };
 macKeys();
 const showVersion = () => ($("#about-version").textContent = tr("Versi {v}", { v: __APP_VERSION__ }));

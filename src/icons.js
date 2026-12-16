@@ -53,6 +53,9 @@ export const ICONS = {
   x: svg('<path d="M18 6 6 18M6 6l12 12"/>'),
   bold: svg('<path d="M7 5h6a3.5 3.5 0 0 1 0 7H7z"/><path d="M7 12h7a3.5 3.5 0 0 1 0 7H7z"/>'),
   italic: svg('<path d="M14 5h5M5 19h5M15 5 9 19"/>'),
+  align_left: svg('<path d="M4 6h16M4 10h10M4 14h16M4 18h10"/>'),
+  align_center: svg('<path d="M4 6h16M7 10h10M4 14h16M7 18h10"/>'),
+  align_right: svg('<path d="M4 6h16M10 10h10M4 14h16M10 18h10"/>'),
 };
 
 /** Replace every <i data-icon="name"></i> in the document with its SVG. */

@@ -5,7 +5,7 @@ import { PDFDocument, rgb, degrees, LineCapStyle, BlendMode, StandardFonts } fro
 import { applyFormValues } from "./forms.js";
 import { decorItems } from "./decor.js";
 import fontkit from "@pdf-lib/fontkit";
-import { FONTS, LINE_HEIGHT, styleKey } from "./fonts.js";
+import { LINE_HEIGHT, fontOf, styleKey } from "./fonts.js";
 
 function hexToRgb(hex) {
   const n = parseInt(hex.replace("#", ""), 16);
@@ -40,7 +40,10 @@ export function rectToUserSpace(S, entry, o) {
  *        (DejaVu Sans), loaded only when a text uses characters the standard PDF fonts lack
  * @returns {Promise<{bytes: Uint8Array, replacedChars: boolean}>}
  */
-export async function buildPdf(S, bytes, loadFallback) {
+/** A bundled font file (public/fonts). */
+const fetchFont = async (file) => new Uint8Array(await (await fetch(`/fonts/${file}`)).arrayBuffer());
+
+export async function buildPdf(S, bytes, loadFallback, loadFont = fetchFont) {
   const doc = await PDFDocument.load(bytes, { updateMetadata: false });
   doc.registerFontkit(fontkit);
   doc.setProducer("PDFee");
@@ -56,9 +59,11 @@ export async function buildPdf(S, bytes, loadFallback) {
   let replacedChars = false;
 
   const getFont = async (t) => {
-    const name = FONTS[t.font].std[styleKey(t)];
+    const def = fontOf(t);
+    // a standard PDF font (nothing embedded), or one of our bundled fonts (embedded, subset)
+    const name = def.std ? def.std[styleKey(t)] : def.files[styleKey(t)];
     if (!fontCache.has(name)) {
-      const f = await doc.embedFont(name);
+      const f = def.std ? await doc.embedFont(name) : await doc.embedFont(await loadFont(name), { subset: true });
       fontCache.set(name, { f, charset: new Set(f.getCharacterSet()) });
     }
     return fontCache.get(name);
@@ -164,6 +169,7 @@ export async function buildPdf(S, bytes, loadFallback) {
       } else if (o.type === "text") {
         const std = await getFont(o);
         const lines = o.str.split("\n");
+        const laid = [];
         for (let li = 0; li < lines.length; li++) {
           // Split the line into runs: standard font (Latin) and the Unicode fallback.
           const runs = [];
@@ -180,8 +186,14 @@ export async function buildPdf(S, bytes, loadFallback) {
             if (last && last.font === font) last.text += c;
             else runs.push({ font, text: c });
           }
-          const by = o.y + o.size * (LINE_HEIGHT * li + FONTS[o.font].baseline);
-          let dx = 0;
+          laid.push({ runs, width: runs.reduce((w, r) => w + r.font.f.widthOfTextAtSize(r.text, o.size), 0) });
+        }
+        // aligned within the box, which is as wide as the longest line (like on screen)
+        const boxW = Math.max(0, ...laid.map((l) => l.width));
+        for (let li = 0; li < laid.length; li++) {
+          const { runs, width } = laid[li];
+          const by = o.y + o.size * (LINE_HEIGHT * li + fontOf(o).baseline);
+          let dx = o.align === "center" ? (boxW - width) / 2 : o.align === "right" ? boxW - width : 0;
           for (const run of runs) {
             const [x, y] = toPdf(...turn(o.x + dx, by));
             page.drawText(run.text, { x, y, size: o.size, font: run.font.f, color: hexToRgb(o.color), rotate: objRot, opacity: o.opacity ?? 1 });
