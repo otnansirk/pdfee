@@ -1,6 +1,8 @@
-# Builds the installers for Windows, macOS and Linux and puts them in a DRAFT GitHub release.
+# Builds the installers for Windows, macOS and Linux and publishes the GitHub release.
 # Start it by pushing a version tag:   git tag v1.2.0 && git push origin v1.2.0
-# (or run it by hand from the Actions tab). Check the draft, then press "Publish release".
+# (or run it by hand from the Actions tab). The installers are uploaded to a draft first; only when
+# all three builds succeeded is it published (and the fixed-name copies for the website added).
+# If a build fails, the draft stays unpublished.
 #
 # Not code-signed yet: Windows shows SmartScreen and macOS shows Gatekeeper warnings the first
 # time; README.md explains how to open the app anyway.
@@ -68,18 +70,10 @@ jobs:
             🌐 Website & guide: https://pdfee.pages.dev/
 
             ### What's new
-            - **Make an ID photo** (Tools → Make ID photo): turn a selfie, even one sent as a PDF, into a
-              neat ID photo. Replaces the background (red, blue, white, any colour or transparent),
-              straightens the head and crops to 2×3, 3×3, 3×4, 4×6 cm or a custom size. Save it as JPG/PNG,
-              copy it, or place it in the PDF at its real size. Runs fully offline on your computer.
-            - **Save as images**: save pages as JPG or PNG. Several pages go into a new folder, one file
-              per page.
-            - **Copy as image**: copy the current page, the selected pages or all pages as images and
-              paste them into chat, email or documents.
-            - **Save button menu**: Save as PDF, Save with password and Save as images in one place.
-            - **Share selected pages** straight from the page sidebar.
-            - Page thumbnails now show your edits (text, images, signatures, stamps, watermark…).
-            - Smaller fixes: thumbnails no longer flicker while zooming, tidier dialogs.
+            - **Duplicate pages**: copy a page together with everything you added on it (text,
+              signatures, stamps, images…) so you don't have to edit the same thing again. Use the copy
+              button on a page thumbnail, or select several pages in the sidebar and press Ctrl+D.
+              Each copy is a separate page, so later changes to one don't affect the other.
 
             ### Download
             | System | File |
@@ -92,3 +86,40 @@ jobs:
 
             ⚠️ The installers are not code-signed yet, so Windows and macOS show a warning the first time
             you open the app. See the [README](https://github.com/otnansirk/pdfee#readme) for how to open it.
+
+  publish:
+    needs: build # all three builds must succeed
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Publish the release
+        run: |
+          set -euo pipefail
+          TAG="v$(node -p "require('./package.json').version")"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          gh release edit "$TAG" --draft=false --latest
+
+      # A release published with GITHUB_TOKEN doesn't start other workflows, so the fixed-name
+      # copies (release-fixed-names.yml) are made here.
+      - name: Copy installers to fixed names
+        run: |
+          set -euo pipefail
+          mkdir in out
+          gh release download "$TAG" --dir in
+          cd in
+          copy() { # pattern → fixed name (first match only)
+            f=$(ls $1 2>/dev/null | grep -v '^PDFee-' | head -n1 || true)
+            if [ -n "$f" ]; then cp "$f" "../out/$2"; echo "$f → $2"; else echo "not found: $1"; fi
+          }
+          copy '*_x64-setup.exe'  PDFee-Windows-Setup.exe
+          copy '*_x64_*.msi'      PDFee-Windows.msi
+          copy '*_universal.dmg'  PDFee-Mac.dmg
+          copy '*_amd64.deb'      PDFee-Linux.deb
+          copy '*.x86_64.rpm'     PDFee-Linux.rpm
+          copy '*_amd64.AppImage' PDFee-Linux.AppImage
+          cd ../out
+          gh release upload "$TAG" ./* --clobber
