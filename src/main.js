@@ -672,6 +672,7 @@ function buildThumbs() {
         <button data-a="rotr" data-tip="Putar kanan">${ICONS.rotr}</button>
         <button data-a="up" data-tip="Pindah ke atas" ${idx === 0 ? "disabled" : ""}>${ICONS.up}</button>
         <button data-a="down" data-tip="Pindah ke bawah" ${idx === S.pages.length - 1 ? "disabled" : ""}>${ICONS.down}</button>
+        <button data-a="dup" data-tip="Duplikat halaman">${ICONS.copy}</button>
         <button data-a="del" data-tip="Hapus halaman" class="danger">${ICONS.trash}</button>
       </div>`;
     t.classList.toggle("selected", S.selPages.has(entry.id));
@@ -842,6 +843,48 @@ function insertIndex() {
   return cur >= 0 ? cur + 1 : S.pages.length;
 }
 
+/**
+ * Duplicate pages with everything added on them. Each copy is its own page in the document
+ * (not a second view of the same one), so later edits, cover boxes or text changes on one of
+ * them never affect the other. Copies go right after the last of the given pages.
+ */
+async function duplicatePages(ids) {
+  const entries = S.pages.filter((p) => ids.includes(p.id));
+  if (!entries.length) return;
+  commitEditing();
+  pushUndo();
+  const at = S.pages.indexOf(entries[entries.length - 1]) + 1;
+  let first = 0;
+  const srcs = await appendToDocument(async (base) => {
+    first = base.getPageCount();
+    const pages = await base.copyPages(base, entries.map((e) => e.src));
+    pages.forEach((pg) => base.addPage(pg));
+    // edited text runs are removed from the copy too (its text items get the same indexes)
+    entries.forEach((e, k) => {
+      for (const r of S.removals.filter((r) => r.page === e.src)) {
+        S.removals.push({ ...r, page: first + k, key: r.key.replace(`${e.src}:`, `${first + k}:`) });
+      }
+    });
+  });
+  const copies = entries.map((e, k) => {
+    const copy = { id: newId("p"), src: srcs[k], rot: e.rot };
+    for (const o of S.objects.filter((o) => o.page === e.id)) {
+      const c = structuredClone(o);
+      c.id = newId("o");
+      c.page = copy.id;
+      if (c.fromText) c.fromText = c.fromText.replace(`${e.src}:`, `${srcs[k]}:`);
+      S.objects.push(c);
+    }
+    return copy;
+  });
+  S.pages.splice(at, 0, ...copies);
+  S.selPages = new Set(copies.map((c) => c.id));
+  S.selected = null;
+  buildPages();
+  pageEl(copies[0].id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  toast(copies.length === 1 ? `Halaman diduplikat sebagai halaman ${at + 1}.` : `${copies.length} halaman diduplikat.`);
+}
+
 async function insertBlank(at = insertIndex()) {
   commitEditing();
   const near = S.pages[Math.max(0, at - 1)];
@@ -901,6 +944,7 @@ async function bulkAction(action) {
   if (action === "clear") return clearPageSelection();
   if (!ids.length) return;
   if (action === "extract") return savePdf({ pageIds: ids });
+  if (action === "dup") return duplicatePages(ids);
   commitEditing();
   if (action === "del") {
     if (ids.length >= S.pages.length) return toast("Tidak bisa menghapus semua halaman.", true);
@@ -1023,6 +1067,7 @@ function updateCurrentPage() {
 }
 
 async function pageAction(id, action) {
+  if (action === "dup") return duplicatePages([id]);
   commitEditing();
   const i = S.pages.findIndex((p) => p.id === id);
   const entry = S.pages[i];
@@ -3431,6 +3476,7 @@ window.addEventListener("keydown", (e) => {
   if (mod && k === "z") { e.preventDefault(); return e.shiftKey ? redo() : undo(); }
   if (mod && k === "y") { e.preventDefault(); return redo(); }
   if (mod && k === "d" && o) { e.preventDefault(); return duplicate(o); }
+  if (mod && k === "d" && S.sidebarActive && S.selPages.size) { e.preventDefault(); return bulkAction("dup"); }
   if (mod && k === "c" && o) { S.clipboard = structuredClone(o); return toast("Disalin"); }
   if (mod && k === "v" && S.clipboard) {
     e.preventDefault();

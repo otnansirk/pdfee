@@ -156,11 +156,11 @@ body.dragover:not(.no-doc) #viewer::after {
 .thumb .num { font-size: 11.5px; color: var(--text-3); text-align: center; margin-top: 5px; font-variant-numeric: tabular-nums; }
 .thumb.current .num { color: var(--accent); font-weight: 600; }
 .thumb .tactions {
-  position: absolute; top: 10px; left: 50%; transform: translateX(-50%); display: flex; gap: 2px; padding: 3px;
+  position: absolute; top: 10px; left: 50%; transform: translateX(-50%); display: flex; gap: 1px; padding: 3px;
   background: rgba(27,31,42,.88); border-radius: 8px; opacity: 0; transition: opacity .12s; pointer-events: none;
 }
 .thumb:hover .tactions { opacity: 1; pointer-events: auto; }
-.tactions button { color: #fff; padding: 4px; border-radius: 6px; }
+.tactions button { color: #fff; padding: 4px 3px; border-radius: 6px; }
 .tactions button:hover:not(:disabled) { background: rgba(255,255,255,.16); }
 .tactions button.danger:hover:not(:disabled) { background: var(--accent); }
 .tactions svg { width: 15px; height: 15px; display: block; }
