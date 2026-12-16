@@ -5,6 +5,7 @@
 //   4. any background colour, brightness, size, position and rotation are then instant.
 // The models run in a worker (pasfoto-worker.js); this file does the pictures and the dialog.
 import { modal, seg, bindSeg, swatches, bindSwatches } from "./tools.js";
+import { t } from "./i18n.js";
 
 /** Pas foto sizes in cm (width x height); "custom" uses the cm the user types. */
 const PAS_SIZES = { "2x3": [2, 3], "3x3": [3, 3], "3x4": [3, 4], "4x6": [4, 6] };
@@ -32,7 +33,7 @@ function call(op, payload = {}, transfer = []) {
       data.ok ? w.resolve(data.res) : w.reject(new Error(data.error));
     };
     worker.onerror = (e) => {
-      for (const w of waiting.values()) w.reject(new Error(e.message || "worker gagal dimuat"));
+      for (const w of waiting.values()) w.reject(new Error(e.message || t("worker gagal dimuat")));
       waiting.clear();
       worker = null;
     };
@@ -112,7 +113,7 @@ function autoFrame(src, face) {
  * Returns { src, frame, face, person, region } — person = RGBA canvas of `region` (source coords).
  */
 export async function analysePhoto(src, onStep = () => {}) {
-  onStep("Mencari wajah…");
+  onStep(t("Mencari wajah…"));
   const face = await detectFace(src);
   const frame = autoFrame(src, face);
   // area to separate: generous around the head so moving/rotating stays inside it
@@ -131,7 +132,7 @@ export async function analysePhoto(src, onStep = () => {}) {
   rg.imageSmoothingQuality = "high";
   rg.drawImage(src, region.x, region.y, region.w, region.h, 0, 0, RW, RH);
 
-  onStep("Memisahkan latar…");
+  onStep(t("Memisahkan latar…"));
   // MODNet: longest side 512, both sides multiples of 32, values -1..1
   const m = 512 / Math.max(RW, RH);
   const w = Math.max(32, Math.round((RW * m) / 32) * 32), h = Math.max(32, Math.round((RH * m) / 32) * 32);
@@ -142,7 +143,7 @@ export async function analysePhoto(src, onStep = () => {}) {
   for (let i = 0; i < w * h; i++) for (let ch = 0; ch < 3; ch++) input[ch * w * h + i] = px[i * 4 + ch] / 127.5 - 1;
   const matte = await call("matte", { input, w, h }, [input.buffer]);
 
-  onStep("Merapikan tepi…");
+  onStep(t("Merapikan tepi…"));
   // matte back to the region's size (smooth upscaling by the canvas)
   const mid = sg.createImageData(w, h);
   for (let i = 0; i < w * h; i++) mid.data[i * 4 + 3] = Math.round(Math.min(1, Math.max(0, matte[i])) * 255);
@@ -210,51 +211,51 @@ export function pasFotoDialog(env, initial = null) {
         <div class="pf-box">
           <div class="pf-stage">
             <canvas class="pf-preview"></canvas>
-            <div class="pf-busy"><span class="mini-spin"></span><span class="pf-step">Memproses foto…</span></div>
+            <div class="pf-busy"><span class="mini-spin"></span><span class="pf-step">${t("Memproses foto…")}</span></div>
           </div>
         </div>
-        <p class="pf-hint">Seret untuk menggeser · scroll untuk zoom</p>
-        <label class="fld-l pf-rot">Putar <span class="val pf-deg">0°</span>
+        <p class="pf-hint">${t("Seret untuk menggeser · scroll untuk zoom")}</p>
+        <label class="fld-l pf-rot">${t("Putar")} <span class="val pf-deg">0°</span>
           <input name="rot" type="range" min="-20" max="20" step="0.5" value="0" />
         </label>
-        <button type="button" class="ghost pf-auto" data-auto>Atur otomatis</button>
+        <button type="button" class="ghost pf-auto" data-auto>${t("Atur otomatis")}</button>
       </div>
       <div class="tool-fields pf-right">
-        <div class="fld-l">Sumber
-          ${hasPages ? seg("src", [["page", "Dari halaman"], ["file", "Upload foto"]], initial ? "file" : "page") : ""}
+        <div class="fld-l">${t("Sumber")}
+          ${hasPages ? seg("src", [["page", t("Dari halaman")], ["file", t("Upload foto")]], initial ? "file" : "page") : ""}
           ${hasPages ? `<div class="pf-pages ${initial ? "hidden" : ""}" data-panel="page"></div>` : ""}
           <button type="button" class="pf-drop ${hasPages && !initial ? "hidden" : ""}" data-panel="file" data-pick>
             <i class="ico">${ICON_UPLOAD}</i>
-            <b class="pf-file">${initial ? esc(initial.fileName || "Foto dari file") : "Pilih foto atau seret ke sini"}</b>
-            <span class="pf-sub">${initial ? "Klik untuk ganti foto" : "JPG atau PNG"}</span>
+            <b class="pf-file">${initial ? esc(initial.fileName || t("Foto dari file")) : t("Pilih foto atau seret ke sini")}</b>
+            <span class="pf-sub">${initial ? t("Klik untuk ganti foto") : t("JPG atau PNG")}</span>
           </button>
         </div>
-        <div class="fld-l">Ukuran (cm)
-          ${seg("size", [["2x3", "2×3"], ["3x3", "3×3"], ["3x4", "3×4"], ["4x6", "4×6"], ["custom", "Custom"]], "3x4")}
+        <div class="fld-l">${t("Ukuran (cm)")}
+          ${seg("size", [["2x3", "2×3"], ["3x3", "3×3"], ["3x4", "3×4"], ["4x6", "4×6"], ["custom", t("Custom")]], "3x4")}
           <div class="pf-custom-size hidden">
-            <input name="cw" type="number" min="1" max="20" step="0.1" value="3.5" aria-label="Lebar (cm)" />
+            <input name="cw" type="number" min="1" max="20" step="0.1" value="3.5" aria-label="${t("Lebar (cm)")}" />
             <span>×</span>
-            <input name="ch" type="number" min="1" max="20" step="0.1" value="4.5" aria-label="Tinggi (cm)" />
+            <input name="ch" type="number" min="1" max="20" step="0.1" value="4.5" aria-label="${t("Tinggi (cm)")}" />
             <span class="pf-unit">cm</span>
           </div>
         </div>
-        <div class="fld-l">Latar
+        <div class="fld-l">${t("Latar")}
           <div class="pf-bg">
             ${swatches("bg", BG_COLORS, BG_COLORS[0])}
-            <label class="pf-custom" data-tip="Warna lain"><input type="color" name="bgc" value="#3a7d44" /></label>
-            <button type="button" class="pf-none" data-none data-tip="Transparan" aria-label="Transparan"></button>
-            <button type="button" class="ghost pf-asli" data-asli>Asli</button>
+            <label class="pf-custom" data-tip="${t("Warna lain")}"><input type="color" name="bgc" value="#3a7d44" /></label>
+            <button type="button" class="pf-none" data-none data-tip="${t("Transparan")}" aria-label="${t("Transparan")}"></button>
+            <button type="button" class="ghost pf-asli" data-asli>${t("Asli")}</button>
           </div>
         </div>
-        <label class="fld-l">Kecerahan
+        <label class="fld-l">${t("Kecerahan")}
           <input name="bright" type="range" min="-40" max="40" step="1" value="0" />
         </label>
       </div>
     </div>`;
   const foot = `
-    <button type="button" class="ghost" data-act="copy" disabled>Salin</button>
-    ${hasPages ? `<button type="button" class="ghost" data-act="insert" disabled>Sisipkan ke PDF</button>` : ""}`;
-  return modal({ icon: "portrait", title: "Buat pas foto", body, okLabel: "Simpan JPG…", okIcon: "save", wide: true, foot }, (form, { done, error }) => {
+    <button type="button" class="ghost" data-act="copy" disabled>${t("Salin")}</button>
+    ${hasPages ? `<button type="button" class="ghost" data-act="insert" disabled>${t("Sisipkan ke PDF")}</button>` : ""}`;
+  return modal({ icon: "portrait", title: t("Buat pas foto"), body, okLabel: t("Simpan JPG…"), okIcon: "save", wide: true, foot }, (form, { done, error }) => {
     const $ = (s) => form.querySelector(s);
     const cv = $(".pf-preview"), stage = $(".pf-stage");
     const actions = [...form.querySelectorAll('[data-act="copy"], [data-act="insert"], [data-act="ok"]')];
@@ -294,18 +295,18 @@ export function pasFotoDialog(env, initial = null) {
     async function load(getSrc) {
       const my = ++run;
       error("");
-      setBusy("Membuka foto…");
+      setBusy(t("Membuka foto…"));
       try {
         const src = await getSrc();
         if (!src) { setBusy(""); return false; }
-        const res = await analysePhoto(src, (t) => my === run && setBusy(t));
+        const res = await analysePhoto(src, (msg) => my === run && setBusy(msg));
         if (my !== run) return false;
         a = res;
         resetFrame();
-        if (!a.face) error("Wajah tidak ditemukan. Atur posisinya dengan menggeser foto.");
+        if (!a.face) error(t("Wajah tidak ditemukan. Atur posisinya dengan menggeser foto."));
       } catch (e) {
         console.error(e);
-        if (my === run) error(`Foto tidak bisa diproses: ${e.message || e}`);
+        if (my === run) error(t("Foto tidak bisa diproses: {e}", { e: e.message || e }));
       }
       if (my === run) setBusy("");
       return true;
@@ -344,8 +345,8 @@ export function pasFotoDialog(env, initial = null) {
     const fromFile = (path) => load(async () => {
       const c = await env.pickFile(path);
       if (c) {
-        $(".pf-file").textContent = c.fileName || "Foto dari file";
-        $(".pf-sub").textContent = "Klik untuk ganti foto";
+        $(".pf-file").textContent = c.fileName || t("Foto dari file");
+        $(".pf-sub").textContent = t("Klik untuk ganti foto");
         form.querySelectorAll(".pf-page.on").forEach((x) => x.classList.remove("on"));
       }
       return c;
@@ -372,7 +373,7 @@ export function pasFotoDialog(env, initial = null) {
       const special = v === "asli" || v === "none";
       $("[data-asli]").classList.toggle("on", v === "asli");
       $("[data-none]").classList.toggle("on", v === "none");
-      $('[data-act="ok"] span').textContent = v === "none" ? "Simpan PNG…" : "Simpan JPG…";
+      $('[data-act="ok"] span').textContent = v === "none" ? t("Simpan PNG…") : t("Simpan JPG…");
       if (special || !BG_COLORS.includes(v)) form.querySelectorAll('[data-sw="bg"] button').forEach((b) => b.classList.remove("on"));
       $(".pf-custom").classList.toggle("on", !special && !BG_COLORS.includes(v));
       paint();

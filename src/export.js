@@ -81,7 +81,7 @@ export async function buildPdf(S, bytes, loadFallback) {
   if (decorCfg.watermark || decorCfg.pageNumbers) {
     const reg = await getFont({ font: "Helvetica" });
     const bold = await getFont({ font: "Helvetica", bold: true });
-    const sample = `${S.watermark?.kind === "text" ? S.watermark.text : ""}Halaman dari 0123456789 /-`;
+    const sample = `${S.watermark?.kind === "text" ? S.watermark.text : ""}Halaman dari Page of 0123456789 /-`;
     const needFb = [...sample].some((ch) => !reg.charset.has(ch.codePointAt(0)));
     const fb = needFb ? [await getFallback(false), await getFallback(true)] : [null, null];
     measure = (str, size, b) => {

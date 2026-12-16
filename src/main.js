@@ -15,6 +15,7 @@ import { watermarkDialog, pageNumberDialog, splitDialog, protectDialog, imagesDi
 import { decorItems, measureCss } from "./decor.js";
 import { addImagePages } from "./images.js";
 import { pasFotoDialog } from "./pasfoto.js";
+import { t as tr, tp, tErr, lang, setLang, onLangChange, translateDom } from "./i18n.js";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -156,7 +157,7 @@ async function redo() {
 function setDirty(v) {
   S.dirty = v;
   const fn = $("#file-name");
-  fn.textContent = S.name || "Belum ada dokumen";
+  fn.textContent = S.name || tr("Belum ada dokumen");
   fn.classList.toggle("dirty", v && !!S.pdf);
   document.title = `${v ? "● " : ""}${S.name ? `${S.name} — ` : ""}PDFee`;
   $("#btn-save").disabled = !S.pdf;
@@ -174,14 +175,14 @@ async function confirmDiscard() {
   if (!S.dirty || !S.pdf) return true;
   commitEditing();
   const options = [
-    { id: "discard", icon: "trash", label: "Buang perubahan", hint: "Perubahan dihapus dan tidak bisa dipulihkan" },
+    { id: "discard", icon: "trash", label: tr("Buang perubahan"), hint: tr("Perubahan dihapus dan tidak bisa dipulihkan") },
   ];
   if (!S.noDraft) {
-    options.unshift({ id: "draft", icon: "history", label: "Simpan sebagai draft", hint: "Lanjutkan nanti saat file ini dibuka lagi" });
+    options.unshift({ id: "draft", icon: "history", label: tr("Simpan sebagai draft"), hint: tr("Lanjutkan nanti saat file ini dibuka lagi") });
   }
   const choice = await choose({
-    title: "Perubahan belum disimpan",
-    message: `${S.name} punya perubahan yang belum disimpan ke PDF.`,
+    title: tr("Perubahan belum disimpan"),
+    message: tr("{name} punya perubahan yang belum disimpan ke PDF.", { name: S.name }),
     options,
   });
   if (choice === "draft") return flushDraft(true);
@@ -203,7 +204,7 @@ async function readPdfBytes(path) {
   try {
     raw = new Uint8Array(await invoke("read_file", { path }));
   } catch (e) {
-    toast(`Gagal membuka ${name}: ${e}`, true, 5000);
+    toast(tr("Gagal membuka {name}: {e}", { name, e: tErr(e) }), true, 5000);
     return null;
   }
   // Decrypt password-protected PDFs in memory (the file on disk is not changed).
@@ -218,12 +219,12 @@ async function readPdfBytes(path) {
     } catch (e) {
       const msg = String(e);
       if (msg === "NEED_PASSWORD" || msg === "WRONG_PASSWORD") {
-        if (msg === "WRONG_PASSWORD") error = "Password salah. Coba lagi.";
+        if (msg === "WRONG_PASSWORD") error = tr("Password salah. Coba lagi.");
         password = await askPassword(name, error);
         if (password == null) return null;
         continue;
       }
-      toast(`Gagal membuka ${name}: ${msg}`, true, 5000);
+      toast(tr("Gagal membuka {name}: {e}", { name, e: tErr(msg) }), true, 5000);
       return null;
     }
   }
@@ -239,12 +240,12 @@ async function openPath(path, { skipConfirm = false } = {}) {
     if (meta) {
       const changed = meta.origFp && meta.origFp !== fp;
       const choice = await choose({
-        title: "Lanjutkan draft?",
-        message: `Ada perubahan pada ${meta.name} yang belum disimpan (${timeAgo(meta.savedAt)}).`
-          + (changed ? " File aslinya sudah berubah sejak itu; draft memakai salinan saat draft dibuat." : ""),
+        title: tr("Lanjutkan draft?"),
+        message: tr("Ada perubahan pada {name} yang belum disimpan ({when}).", { name: meta.name, when: timeAgo(meta.savedAt) })
+          + (changed ? " " + tr("File aslinya sudah berubah sejak itu; draft memakai salinan saat draft dibuat.") : ""),
         options: [
-          { id: "resume", icon: "history", label: "Lanjutkan draft", hint: "Semua perubahan dipulihkan" },
-          { id: "fresh", icon: "file", label: "Buka file asli", hint: "Draft dihapus" },
+          { id: "resume", icon: "history", label: tr("Lanjutkan draft"), hint: tr("Semua perubahan dipulihkan") },
+          { id: "fresh", icon: "file", label: tr("Buka file asli"), hint: tr("Draft dihapus") },
         ],
       });
       if (!choice) return false;
@@ -257,7 +258,7 @@ async function openPath(path, { skipConfirm = false } = {}) {
   S.noDraft = res.usedPassword;
   S.origSize = res.bytes.length;
   S.origFp = fp;
-  if (res.usedPassword) toast("PDF berhasil dibuka. Catatan: file hasil simpan tidak dikunci password, dan draft otomatis tidak dibuat untuk file ini.", false, 6000);
+  if (res.usedPassword) toast(tr("PDF berhasil dibuka. Catatan: file hasil simpan tidak dikunci password, dan draft otomatis tidak dibuat untuk file ini."), false, 6000);
   return ok;
 }
 
@@ -324,7 +325,7 @@ async function loadPdf(bytes, path) {
   try {
     pdf = await pdfjsLib.getDocument({ ...PDFJS_OPTS, data: bytes.slice() }).promise;
   } catch (e) {
-    toast(`File bukan PDF yang valid: ${e.message || e}`, true, 5000);
+    toast(tr("File bukan PDF yang valid: {e}", { e: tErr(e) }), true, 5000);
     return false;
   }
   if (S.pdf && S.pdf !== S.origDoc) S.pdf.destroy();
@@ -457,25 +458,27 @@ async function listDrafts() {
   }
 }
 
+let lastDraftState = null;
 function showDraftState(t) {
+  lastDraftState = t;
   const el = $("#draft-state");
   el.classList.toggle("hidden", t == null);
   el.classList.toggle("err", t === false);
-  if (t === false) el.textContent = "Draft gagal disimpan";
+  if (t === false) el.textContent = tr("Draft gagal disimpan");
   else if (t) {
     const d = new Date(t);
-    el.textContent = `Draft tersimpan ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+    el.textContent = tr("Draft tersimpan {time}", { time: `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}` });
   }
 }
 
 function timeAgo(t) {
   const s = (Date.now() - t) / 1000;
-  if (s < 60) return "baru saja";
-  if (s < 3600) return `${Math.floor(s / 60)} menit lalu`;
+  if (s < 60) return tr("baru saja");
+  if (s < 3600) return tp(Math.floor(s / 60), "{n} menit lalu");
   const d = new Date(t);
   const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-  if (s < 86400 && d.getDate() === new Date().getDate()) return `hari ini ${hm}`;
-  if (s < 2 * 86400) return `kemarin ${hm}`;
+  if (s < 86400 && d.getDate() === new Date().getDate()) return tr("hari ini {time}", { time: hm });
+  if (s < 2 * 86400) return tr("kemarin {time}", { time: hm });
   return `${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()} ${hm}`;
 }
 
@@ -486,7 +489,7 @@ async function resumeDraft(meta) {
     bytes = new Uint8Array(await invoke("draft_read", { id: meta.id, kind: "pdf" }));
     st = JSON.parse(new TextDecoder().decode(new Uint8Array(await invoke("draft_read", { id: meta.id, kind: "state" }))));
   } catch (e) {
-    toast(`Draft tidak bisa dibuka: ${e}`, true, 5000);
+    toast(tr("Draft tidak bisa dibuka: {e}", { e: tErr(e) }), true, 5000);
     await invoke("draft_delete", { id: meta.id }).catch(() => {});
     renderDraftList();
     return false;
@@ -512,7 +515,7 @@ async function resumeDraft(meta) {
   buildPages();
   setDirty(true);
   showDraftState(meta.savedAt);
-  toast("Draft dipulihkan. Simpan PDF untuk menyelesaikan.", false, 4000);
+  toast(tr("Draft dipulihkan. Simpan PDF untuk menyelesaikan."), false, 4000);
   return true;
 }
 
@@ -525,7 +528,7 @@ async function renderDraftList() {
     <div class="dl-item" data-id="${m.id}" role="button" tabindex="0">
       ${ICONS.history}
       <div class="dl-txt"><b></b><span>${m.pages} halaman · ${timeAgo(m.savedAt)}</span></div>
-      <button class="icon-btn sm dl-del" data-del="${m.id}" data-tip="Hapus draft">${ICONS.x}</button>
+      <button class="icon-btn sm dl-del" data-del="${m.id}" data-tip="${tr("Hapus draft")}">${ICONS.x}</button>
     </div>`).join("");
   // file names go in as text, never as HTML
   box.querySelectorAll(".dl-item").forEach((el, i) => { el.querySelector("b").textContent = drafts[i].name; el.title = drafts[i].path; });
@@ -533,7 +536,7 @@ async function renderDraftList() {
     const del = e.target.closest("[data-del]");
     if (del) {
       e.stopPropagation();
-      if (await ask("Hapus draft ini? Perubahannya tidak bisa dipulihkan.", { title: "PDFee", kind: "warning" })) {
+      if (await ask(tr("Hapus draft ini? Perubahannya tidak bisa dipulihkan."), { title: "PDFee", kind: "warning" })) {
         await invoke("draft_delete", { id: del.dataset.del }).catch(() => {});
         renderDraftList();
       }
@@ -668,12 +671,12 @@ function buildThumbs() {
       <div class="frame"><canvas></canvas></div>
       <div class="num">${idx + 1}</div>
       <div class="tactions">
-        <button data-a="rotl" data-tip="Putar kiri">${ICONS.rotl}</button>
-        <button data-a="rotr" data-tip="Putar kanan">${ICONS.rotr}</button>
-        <button data-a="up" data-tip="Pindah ke atas" ${idx === 0 ? "disabled" : ""}>${ICONS.up}</button>
-        <button data-a="down" data-tip="Pindah ke bawah" ${idx === S.pages.length - 1 ? "disabled" : ""}>${ICONS.down}</button>
-        <button data-a="dup" data-tip="Duplikat halaman">${ICONS.copy}</button>
-        <button data-a="del" data-tip="Hapus halaman" class="danger">${ICONS.trash}</button>
+        <button data-a="rotl" data-tip="${tr("Putar kiri")}">${ICONS.rotl}</button>
+        <button data-a="rotr" data-tip="${tr("Putar kanan")}">${ICONS.rotr}</button>
+        <button data-a="up" data-tip="${tr("Pindah ke atas")}" ${idx === 0 ? "disabled" : ""}>${ICONS.up}</button>
+        <button data-a="down" data-tip="${tr("Pindah ke bawah")}" ${idx === S.pages.length - 1 ? "disabled" : ""}>${ICONS.down}</button>
+        <button data-a="dup" data-tip="${tr("Duplikat halaman")}">${ICONS.copy}</button>
+        <button data-a="del" data-tip="${tr("Hapus halaman")}" class="danger">${ICONS.trash}</button>
       </div>`;
     t.classList.toggle("selected", S.selPages.has(entry.id));
     t.addEventListener("click", (e) => {
@@ -720,7 +723,7 @@ function updateSelBar() {
   $("#sel-bar").classList.toggle("hidden", !n);
   if (!n) $("#sel-share-menu").classList.add("hidden");
   else if (!$("#sel-share-menu").classList.contains("hidden")) renderSelShareMenu();
-  $("#sel-count").textContent = `${n} halaman dipilih`;
+  $("#sel-count").textContent = tp(n, "{n} halaman dipilih");
 }
 
 function selectedPageIds() {
@@ -882,7 +885,7 @@ async function duplicatePages(ids) {
   S.selected = null;
   buildPages();
   pageEl(copies[0].id)?.scrollIntoView({ behavior: "smooth", block: "start" });
-  toast(copies.length === 1 ? `Halaman diduplikat sebagai halaman ${at + 1}.` : `${copies.length} halaman diduplikat.`);
+  toast(copies.length === 1 ? tr("Halaman diduplikat sebagai halaman {n}.", { n: at + 1 }) : tr("{n} halaman diduplikat.", { n: copies.length }));
 }
 
 async function insertBlank(at = insertIndex()) {
@@ -898,7 +901,7 @@ async function insertBlank(at = insertIndex()) {
   S.selPages = new Set([entry.id]);
   buildPages();
   pageEl(entry.id)?.scrollIntoView({ behavior: "smooth", block: "start" });
-  toast(`Halaman kosong ditambahkan sebagai halaman ${at + 1}.`);
+  toast(tr("Halaman kosong ditambahkan sebagai halaman {n}.", { n: at + 1 }));
 }
 
 async function insertFiles(paths, at = insertIndex()) {
@@ -909,7 +912,7 @@ async function insertFiles(paths, at = insertIndex()) {
     if (res) files.push({ name: path.split(/[\\/]/).pop(), bytes: res.bytes });
   }
   if (!files.length) return;
-  toast("Menggabungkan…", false, 10000);
+  toast(tr("Menggabungkan…"), false, 10000);
   pushUndo();
   let srcs;
   try {
@@ -922,15 +925,15 @@ async function insertFiles(paths, at = insertIndex()) {
     });
   } catch (e) {
     S.undo.pop();
-    return toast(`Gagal menggabungkan: ${e.message || e}`, true, 5000);
+    return toast(tr("Gagal menggabungkan: {e}", { e: tErr(e) }), true, 5000);
   }
   const entries = srcs.map((src) => ({ id: newId("p"), src, rot: 0 }));
   S.pages.splice(at, 0, ...entries);
   S.selPages = new Set(entries.map((e) => e.id));
   buildPages();
   pageEl(entries[0].id)?.scrollIntoView({ behavior: "smooth", block: "start" });
-  const label = files.length === 1 ? files[0].name : `${files.length} file`;
-  toast(`${entries.length} halaman dari ${label} ditambahkan. Seret thumbnail untuk mengatur urutan.`, false, 4500);
+  const label = files.length === 1 ? files[0].name : tp(files.length, "{n} file");
+  toast(tp(entries.length, "{n} halaman dari {label} ditambahkan. Seret thumbnail untuk mengatur urutan.", { label }), false, 4500);
 }
 
 async function pickFilesToInsert() {
@@ -947,12 +950,12 @@ async function bulkAction(action) {
   if (action === "dup") return duplicatePages(ids);
   commitEditing();
   if (action === "del") {
-    if (ids.length >= S.pages.length) return toast("Tidak bisa menghapus semua halaman.", true);
+    if (ids.length >= S.pages.length) return toast(tr("Tidak bisa menghapus semua halaman."), true);
     pushUndo();
     S.pages = S.pages.filter((p) => !ids.includes(p.id));
     S.objects = S.objects.filter((o) => !ids.includes(o.page));
     S.selPages.clear();
-    toast(`${ids.length} halaman dihapus. Ctrl+Z untuk membatalkan.`);
+    toast(tp(ids.length, "{n} halaman dihapus. Ctrl+Z untuk membatalkan."));
   } else if (action === "rotr") {
     pushUndo();
     for (const id of ids) {
@@ -1057,7 +1060,7 @@ function updateCurrentPage() {
   });
   if (!current && S.pages.length) { current = S.pages[0].id; n = 1; }
   S.currentPage = current;
-  $("#page-indicator").textContent = S.pages.length ? `Halaman ${n} / ${S.pages.length}` : "–";
+  $("#page-indicator").textContent = S.pages.length ? tr("Halaman {n} / {total}", { n, total: S.pages.length }) : "–";
   $$(".thumb").forEach((t) => t.classList.toggle("current", t.dataset.id === current));
   const ct = document.querySelector(".thumb.current");
   const list = $("#thumbs");
@@ -1072,7 +1075,7 @@ async function pageAction(id, action) {
   const i = S.pages.findIndex((p) => p.id === id);
   const entry = S.pages[i];
   if (action === "del") {
-    if (S.pages.length === 1) return toast("PDF harus punya minimal 1 halaman.", true);
+    if (S.pages.length === 1) return toast(tr("PDF harus punya minimal 1 halaman."), true);
     pushUndo();
     S.pages.splice(i, 1);
     S.objects = S.objects.filter((o) => o.page !== id);
@@ -1192,7 +1195,7 @@ function makeObjEl(o) {
       // a visible rotate knob below the object (the toolbar sits above it), plus
       // invisible zones just outside the corners for those used to rotating there
       el.insertAdjacentHTML("beforeend", corners.map((d) => `<div class="rot-zone ${d}"></div>`).join("")
-        + `<div class="rot-stem"></div><div class="rot-zone knob" data-tip="Tarik untuk memutar · Shift = per 15°">${ICONS.rotr}</div>`);
+        + `<div class="rot-stem"></div><div class="rot-zone knob" data-tip="${tr("Tarik untuk memutar · Shift = per 15°")}">${ICONS.rotr}</div>`);
     }
     el.insertAdjacentHTML("beforeend", corners.map((d) => `<div class="handle ${d}" data-dir="${d}"></div>`).join(""));
   }
@@ -1445,7 +1448,7 @@ async function editExistingText(pageId, it, div) {
     S.objects.splice(S.objects.indexOf(t), 0, cover); // below the new text
     // insert without re-rendering the text that is being typed in
     objEl(t.id)?.before(makeObjEl(cover));
-    toast("Teks ini tidak bisa dihapus permanen, jadi ditutup dengan warna latar.", false, 4000);
+    toast(tr("Teks ini tidak bisa dihapus permanen, jadi ditutup dengan warna latar."), false, 4000);
   }
   blur.classList.add("done");
   setTimeout(() => blur.remove(), 220);
@@ -1497,7 +1500,7 @@ async function countFormFields() {
   for (let i = 0; i < S.origPages.length; i++) (await widgetsOf(i)).forEach((w) => names.add(w.name));
   n = names.size;
   $("#form-chip").classList.toggle("hidden", !n);
-  $("#form-count").textContent = `${n} kolom formulir`;
+  $("#form-count").textContent = tp(n, "{n} kolom formulir");
   $("#flatten").checked = S.flattenForm;
 }
 
@@ -1908,23 +1911,23 @@ function placePending(pageId, px, py, keepGoing = false) {
   if (keepGoing) return;
   setTool("select");
   select(o.id);
-  toast(`${p.label[0].toUpperCase()}${p.label.slice(1)} ditempatkan. Seret untuk memindah, tarik sudut untuk ubah ukuran.`, false, 3500);
+  toast(tr("{label} ditempatkan. Seret untuk memindah, tarik sudut untuk ubah ukuran.", { label: p.label[0].toUpperCase() + p.label.slice(1) }), false, 3500);
 }
 
-const PLACE_HELP = `
-  <span class="pl-item"><kbd>Klik</kbd>Tempatkan</span>
+const placeHelp = () => `
+  <span class="pl-item"><kbd>${tr("Klik")}</kbd>${tr("Tempatkan")}</span>
   <span class="pl-sep"></span>
-  <span class="pl-item"><kbd>Shift</kbd><b>+</b><kbd>Klik</kbd>Tempel berkali-kali</span>
+  <span class="pl-item"><kbd>Shift</kbd><b>+</b><kbd>${tr("Klik")}</kbd>${tr("Tempel berkali-kali")}</span>
   <span class="pl-sep"></span>
-  <span class="pl-item"><kbd>Esc</kbd>Batal</span>`;
-const PLACE_OFFPAGE = `<span class="pl-item">Arahkan ke halaman PDF</span>`;
+  <span class="pl-item"><kbd>Esc</kbd>${tr("Batal")}</span>`;
+const placeOffpage = () => `<span class="pl-item">${tr("Arahkan ke halaman PDF")}</span>`;
 
 /** After "Tempatkan": a preview of the signature follows the cursor until the user clicks a page. */
 function startPlacement(dataUrl, w, h, opts = {}) {
   const img = newId("img");
   S.images[img] = dataUrl;
   setTool("place");
-  S.pending = { img, w, h, label: "tanda tangan", ...opts };
+  S.pending = { img, w, h, label: tr("tanda tangan"), ...opts };
   const ghost = $("#place-ghost");
   ghost.querySelector("img").src = dataUrl;
   ghost.classList.add("hidden");
@@ -1947,7 +1950,7 @@ function movePlacementGhost(e) {
   img.style.height = `${height}px`;
   const label = ghost.querySelector(".place-label");
   label.style.top = `${height / 2 + 12}px`;
-  const html = entry ? PLACE_HELP : PLACE_OFFPAGE;
+  const html = entry ? placeHelp() : placeOffpage();
   if (label.innerHTML !== html) label.innerHTML = html;
   ghost.style.transform = `translate(${e.clientX}px, ${e.clientY}px)`;
 }
@@ -2022,7 +2025,7 @@ function setTool(tool) {
 }
 
 function refreshUi() {
-  $("#status-hint").textContent = S.pdf ? keys(HINTS[S.tool] || "") : "";
+  $("#status-hint").textContent = S.pdf ? keys(tr(HINTS[S.tool] || "")) : "";
   setDirty(S.dirty);
   buildCtxbar();
 }
@@ -2031,7 +2034,7 @@ function swatchesHtml(current, name) {
   const cur = (current || "").toLowerCase();
   return `<div class="swatches" data-swatch="${name}">${COLORS.map((c) =>
     `<button data-color="${c}" class="${c === cur ? "active" : ""}" style="--c:${c}" data-tip="${c}"></button>`).join("")}
-    <button class="custom ${COLORS.includes(cur) ? "" : "active"}" data-tip="Warna lain"><input type="color" value="${cur.length === 7 ? cur : "#000000"}"/></button></div>`;
+    <button class="custom ${COLORS.includes(cur) ? "" : "active"}" data-tip="${tr("Warna lain")}"><input type="color" value="${cur.length === 7 ? cur : "#000000"}"/></button></div>`;
 }
 
 function buildCtxbar() {
@@ -2041,8 +2044,8 @@ function buildCtxbar() {
   if (!S.pdf || !kind) return hideCtxbar();
   if (kind === "place") {
     if (!S.pending) return hideCtxbar();
-    bar.innerHTML = `<div class="place-msg"><img src="${S.images[S.pending.img]}" alt=""/>Klik di halaman untuk menempatkan ${S.pending.label}</div>
-      <button data-act="cancel-place" class="ghost">Batal</button>`;
+    bar.innerHTML = `<div class="place-msg"><img src="${S.images[S.pending.img]}" alt=""/>${tr("Klik di halaman untuk menempatkan {label}", { label: S.pending.label })}</div>
+      <button data-act="cancel-place" class="ghost">${tr("Batal")}</button>`;
     bar.classList.remove("hidden");
     bar.dataset.mode = "tool";
     return positionCtxbar();
@@ -2052,33 +2055,33 @@ function buildCtxbar() {
   if (kind === "text") {
     html += `<select data-k="font">${Object.keys(FONTS).map((f) =>
       `<option value="${f}" ${src.font === f ? "selected" : ""}>${{ Helvetica: "Sans", Times: "Serif", Courier: "Mono" }[f]}</option>`).join("")}</select>
-      <button data-act="size-" data-tip="Perkecil huruf">${ICONS.minus}</button>
+      <button data-act="size-" data-tip="${tr("Perkecil huruf")}">${ICONS.minus}</button>
       <input type="number" data-k="size" min="4" max="200" step="0.5" value="${src.size}"/>
-      <button data-act="size+" data-tip="Perbesar huruf">${ICONS.plus}</button>
+      <button data-act="size+" data-tip="${tr("Perbesar huruf")}">${ICONS.plus}</button>
       <span class="ctx-sep"></span>
-      <button data-act="bold" class="${src.bold ? "on" : ""}" data-tip="Tebal">${ICONS.bold}</button>
-      <button data-act="italic" class="${src.italic ? "on" : ""}" data-tip="Miring">${ICONS.italic}</button>
+      <button data-act="bold" class="${src.bold ? "on" : ""}" data-tip="${tr("Tebal huruf")}">${ICONS.bold}</button>
+      <button data-act="italic" class="${src.italic ? "on" : ""}" data-tip="${tr("Miring")}">${ICONS.italic}</button>
       <span class="ctx-sep"></span>${swatchesHtml(src.color, "color")}`;
   } else if (kind === "ink") {
     html += `${swatchesHtml(src.color, "color")}<span class="ctx-sep"></span>
-      <span class="label">Tebal</span><input type="range" data-k="width" min="0.5" max="12" step="0.5" value="${src.width}"/>`;
+      <span class="label">${tr("Tebal")}</span><input type="range" data-k="width" min="0.5" max="12" step="0.5" value="${src.width}"/>`;
   } else if (kind === "highlight") {
-    html += `<span class="label">Stabilo</span><div class="swatches" data-swatch="color">${HIGHLIGHT_COLORS.map((c) =>
+    html += `<span class="label">${tr("Stabilo")}</span><div class="swatches" data-swatch="color">${HIGHLIGHT_COLORS.map((c) =>
       `<button data-color="${c}" class="${c === (src.color || "").toLowerCase() ? "active" : ""}" style="--c:${c}"></button>`).join("")}</div>`;
   } else if (kind === "rect") {
-    html += `<span class="label">Warna</span>${swatchesHtml(src.color, "color")}`;
+    html += `<span class="label">${tr("Warna")}</span>${swatchesHtml(src.color, "color")}`;
   } else if (kind === "image") {
-    html += `<span class="label">Tanda tangan / gambar</span>`;
+    html += `<span class="label">${tr("Tanda tangan / gambar")}</span>`;
   }
   if (o && ROTATABLE.has(o.type)) {
     const shown = o.angle ? Math.round(o.angle > 180 ? o.angle - 360 : o.angle) : 0;
-    html += `<span class="ctx-sep"></span><button data-act="unrotate" class="angle-btn ${shown ? "on" : ""}" data-tip="${shown ? "Klik untuk kembali lurus" : "Seret di luar pojok objek untuk memutar"}">${ICONS.rotr}<span>${shown}°</span></button>`;
+    html += `<span class="ctx-sep"></span><button data-act="unrotate" class="angle-btn ${shown ? "on" : ""}" data-tip="${shown ? tr("Klik untuk kembali lurus") : tr("Seret di luar pojok objek untuk memutar")}">${ICONS.rotr}<span>${shown}°</span></button>`;
   }
   if (o) {
     html += `<span class="ctx-sep"></span>
-      <button data-act="front" data-tip="Bawa ke depan">${ICONS.front}</button>
-      <button data-act="dup" data-tip="Duplikat · Ctrl+D">${ICONS.copy}</button>
-      <button data-act="del" class="danger" data-tip="Hapus · Delete">${ICONS.trash}</button>`;
+      <button data-act="front" data-tip="${tr("Bawa ke depan")}">${ICONS.front}</button>
+      <button data-act="dup" data-tip="${tr("Duplikat · Ctrl+D")}">${ICONS.copy}</button>
+      <button data-act="del" class="danger" data-tip="${tr("Hapus · Delete")}">${ICONS.trash}</button>`;
   }
   bar.innerHTML = html;
   bar.classList.remove("hidden");
@@ -2211,9 +2214,9 @@ async function buildOutput(pageIds = null, cache = null) {
 /** What could not be done perfectly in an output (shown after saving and before sharing). */
 function outputNotes({ replacedChars, report }) {
   const notes = [];
-  if (replacedChars) notes.push("beberapa karakter (mis. emoji atau aksara Asia) belum didukung dan diganti '?'");
+  if (replacedChars) notes.push(tr("beberapa karakter (mis. emoji atau aksara Asia) belum didukung dan diganti '?'"));
   if (report && (report.images_unsupported || report.forms_skipped)) {
-    notes.push(`${report.images_unsupported + report.forms_skipped} gambar/objek di bawah Tutup Area formatnya tidak bisa dihapus otomatis, jadi hanya tertutup kotak`);
+    notes.push(tr("{n} gambar/objek di bawah Tutup Area formatnya tidak bisa dihapus otomatis, jadi hanya tertutup kotak", { n: report.images_unsupported + report.forms_skipped }));
   }
   return notes;
 }
@@ -2223,12 +2226,12 @@ async function reportSaved(path, { replacedChars, report, coverStart }, extra = 
   const notes = outputNotes({ replacedChars, report });
   const removedUnderBoxes = report ? report.glyphs.slice(coverStart).reduce((a, b) => a + b, 0) : 0;
   const info = (removedUnderBoxes || report?.images_redacted
-    ? ` · ${removedUnderBoxes} huruf & ${report.images_redacted} gambar di bawah Tutup Area dihapus permanen`
+    ? " · " + tr("{chars} huruf & {images} gambar di bawah Tutup Area dihapus permanen", { chars: removedUnderBoxes, images: report.images_redacted })
     : "") + extra;
   if (notes.length) {
-    await ask(`File tersimpan${info}.\n\nPerhatian: ${notes.join("; ")}.`, { title: "PDFee", kind: "warning" });
+    await ask(tr("File tersimpan{info}.\n\nPerhatian: {notes}.", { info, notes: notes.join("; ") }), { title: "PDFee", kind: "warning" });
   } else {
-    toast(`Tersimpan: ${path.split(/[\\/]/).pop()}${info}`, false, 4500);
+    toast(tr("Tersimpan: {name}", { name: path.split(/[\\/]/).pop() }) + info, false, 4500);
   }
 }
 
@@ -2242,31 +2245,31 @@ async function pickSavePath(suggested) {
   const target = await saveDialog({ defaultPath, filters: [{ name: "PDF", extensions: ["pdf"] }] });
   if (!target) return null;
   const path = /\.pdf$/i.test(target) ? target : `${target}.pdf`;
-  if (S.path && !S.isNew && path === S.path && !(await ask("Timpa file asli? File asli akan diganti.", { title: "PDFee", kind: "warning" }))) return null;
+  if (S.path && !S.isNew && path === S.path && !(await ask(tr("Timpa file asli? File asli akan diganti."), { title: "PDFee", kind: "warning" }))) return null;
   return path;
 }
 
 function saveErrorText(e) {
   const msg = String(e?.message || e);
-  return /encrypt/i.test(msg) ? "PDF ini terenkripsi, belum bisa disimpan ulang." : `Gagal menyimpan: ${msg}`;
+  return /encrypt/i.test(msg) ? tr("PDF ini terenkripsi, belum bisa disimpan ulang.") : tr("Gagal menyimpan: {e}", { e: tErr(msg) });
 }
 
 async function savePdf({ pageIds = null } = {}) {
   if (!S.pdf) return;
   commitEditing();
   await removalQueue;
-  const base = S.path ? S.path.replace(/\.pdf$/i, "") : "dokumen";
+  const base = S.path ? S.path.replace(/\.pdf$/i, "") : tr("dokumen");
   let suffix = S.isNew ? "" : "edited";
   if (pageIds) {
     const nums = S.pages.map((p, i) => (pageIds.includes(p.id) ? i + 1 : null)).filter(Boolean);
-    suffix = `halaman-${compactRanges(nums)}`;
+    suffix = `${tr("halaman")}-${compactRanges(nums)}`;
   }
   const path = await pickSavePath(`${base}${suffix ? `-${suffix}` : ""}.pdf`);
   if (!path) return;
   const btn = $("#btn-save");
   btn.disabled = true;
   try {
-    toast("Menyimpan…", false, 20000);
+    toast(tr("Menyimpan…"), false, 20000);
     const out = await buildOutput(pageIds);
     // Rust drops deleted pages for good and writes the file.
     await invoke("write_file", out.bytes, { headers: { "x-path": encodeURIComponent(path) } });
@@ -2303,7 +2306,7 @@ let shareRun = 0;
 async function prepareShare() {
   commitEditing();
   await removalQueue;
-  const name = S.name || "dokumen.pdf";
+  const name = S.name || `${tr("dokumen")}.pdf`;
   const key = `${snapshot()}|${name}`;
   const fresh = shareCache && Date.now() - shareCache.at < 60 * 60 * 1000;
   if (fresh && shareCache.key === key && shareCache.bytes === S.bytes) return shareCache;
@@ -2326,28 +2329,28 @@ function renderShareMenu(state, info = null, view = "main") {
     <button data-share="${act}" class="${cls}" ${state === "ready" ? "" : "disabled"}><i class="ico">${ICONS[icon]}</i><div><b>${title}</b>${hint ? `<span>${hint}</span>` : ""}</div></button>`;
   if (view === "image") {
     const { cur, sel, all } = copyImageChoices();
-    const files = (n) => `${n} file gambar`;
+    const files = (n) => tr("{n} file gambar", { n });
     $("#share-menu").innerHTML = `
-      <button data-share="back" class="share-back"><i class="ico">${ICONS.chevron}</i><b>Salin sebagai gambar</b></button>
-      ${item("img-cur", "image", `Halaman ini (${cur})`, "1 gambar, siap ditempel")}
-      ${sel.length > 1 ? item("img-sel", "image", `Halaman terpilih (${sel.length})`, files(sel.length)) : ""}
-      ${all.length > 1 ? item("img-all", "image", `Semua halaman (${all.length})`, files(all.length)) : ""}`;
+      <button data-share="back" class="share-back"><i class="ico">${ICONS.chevron}</i><b>${tr("Salin sebagai gambar")}</b></button>
+      ${item("img-cur", "image", tr("Halaman ini ({n})", { n: cur }), tr("1 gambar, siap ditempel"))}
+      ${sel.length > 1 ? item("img-sel", "image", tr("Halaman terpilih ({n})", { n: sel.length }), files(sel.length)) : ""}
+      ${all.length > 1 ? item("img-all", "image", tr("Semua halaman ({n})", { n: all.length }), files(all.length)) : ""}`;
     return;
   }
   const items = [
-    shareCaps.native && item("native", "share", "Bagikan ke aplikasi…",
-      IS_MAC ? "AirDrop, Mail, Pesan, WhatsApp, dll." : "WhatsApp, Mail, Nearby Share, dll."),
-    item("copy", "copy", "Salin file PDF", ""),
-    item("image", "image", "Salin sebagai gambar", "Halaman ini, terpilih, atau semua"),
-    item("drag", "dragout", "Seret ke aplikasi lain", "Tahan & seret", "drag-item"),
-    shareCaps.email && item("email", "mail", "Kirim lewat email", "Buka aplikasi email, PDF sudah terlampir"),
+    shareCaps.native && item("native", "share", tr("Bagikan ke aplikasi…"),
+      IS_MAC ? tr("AirDrop, Mail, Pesan, WhatsApp, dll.") : tr("WhatsApp, Mail, Nearby Share, dll.")),
+    item("copy", "copy", tr("Salin file PDF"), ""),
+    item("image", "image", tr("Salin sebagai gambar"), tr("Halaman ini, terpilih, atau semua")),
+    item("drag", "dragout", tr("Seret ke aplikasi lain"), tr("Tahan & seret"), "drag-item"),
+    shareCaps.email && item("email", "mail", tr("Kirim lewat email"), tr("Buka aplikasi email, PDF sudah terlampir")),
   ].filter(Boolean).join("");
   const warn = state === "ready" && info?.notes?.length
-    ? `<div class="share-warn"><b>Perhatian:</b> ${info.notes.join("; ")}.</div>` : "";
+    ? `<div class="share-warn"><b>${tr("Perhatian:")}</b> ${info.notes.join("; ")}.</div>` : "";
   const foot = {
-    busy: `<div class="share-foot"><span class="mini-spin"></span>Menyiapkan PDF…</div>`,
+    busy: `<div class="share-foot"><span class="mini-spin"></span>${tr("Menyiapkan PDF…")}</div>`,
     ready: "",
-    error: `<div class="share-foot error">Gagal menyiapkan PDF: ${String(info?.message || info).replace(/[<>&]/g, "")}</div>`,
+    error: `<div class="share-foot error">${tr("Gagal menyiapkan PDF: {e}", { e: tErr(info).replace(/[<>&]/g, "") })}</div>`,
   }[state];
   $("#share-menu").innerHTML = warn + items + foot;
 }
@@ -2362,22 +2365,22 @@ async function copyAsImages(nums, out = shareCache?.out, indices = nums.map((n) 
   if (!out) return;
   try {
     if (nums.length === 1) {
-      toast("Menyalin gambar…", false, 20000);
+      toast(tr("Menyalin gambar…"), false, 20000);
       await renderPageImages(out, indices, { format: "png", dpi: 150 }, (_, png) => invoke("copy_image", png));
-      return toast(`Halaman ${nums[0]} disalin sebagai gambar`, false, 3000);
+      return toast(tr("Halaman {n} disalin sebagai gambar", { n: nums[0] }), false, 3000);
     }
     const paths = [];
     await renderPageImages(out, indices, { format: "jpg", dpi: 150 }, async (i, jpg) => {
-      toast(`Menyiapkan gambar… ${i + 1} / ${nums.length}`, false, 60000);
+      toast(tr("Menyiapkan gambar… {i} / {n}", { i: i + 1, n: nums.length }), false, 60000);
       const headers = { "x-name": encodeURIComponent(`${baseName()}-hal-${nums[i]}`) };
       if (paths.length) headers["x-dir"] = encodeURIComponent(dirname(paths[0]));
       paths.push(await invoke("share_prepare_image", jpg, { headers }));
     });
     await invoke("share_copy_files", { paths });
-    toast(`${paths.length} gambar disalin`, false, 3000);
+    toast(tp(paths.length, "{n} gambar disalin"), false, 3000);
   } catch (e) {
     console.error(e);
-    toast("Tidak bisa menyalin gambar.", true, 5000);
+    toast(tr("Tidak bisa menyalin gambar."), true, 5000);
   }
 }
 
@@ -2388,8 +2391,8 @@ async function copyAsImages(nums, out = shareCache?.out, indices = nums.map((n) 
 function renderSelShareMenu() {
   const n = selectedPageIds().length;
   $("#sel-share-menu").innerHTML = `
-    <button data-selshare="pdf"><i class="ico">${ICONS.copy}</i><div><b>Salin sebagai PDF</b><span>${n} halaman jadi satu file PDF</span></div></button>
-    <button data-selshare="image"><i class="ico">${ICONS.image}</i><div><b>Salin sebagai gambar</b><span>${n > 1 ? `${n} file gambar` : "1 gambar, siap ditempel"}</span></div></button>`;
+    <button data-selshare="pdf"><i class="ico">${ICONS.copy}</i><div><b>${tr("Salin sebagai PDF")}</b><span>${tp(n, "{n} halaman jadi satu file PDF")}</span></div></button>
+    <button data-selshare="image"><i class="ico">${ICONS.image}</i><div><b>${tr("Salin sebagai gambar")}</b><span>${n > 1 ? tr("{n} file gambar", { n }) : tr("1 gambar, siap ditempel")}</span></div></button>`;
 }
 
 async function shareSelected(kind) {
@@ -2401,7 +2404,7 @@ async function shareSelected(kind) {
   const nums = S.pages.map((p, i) => (S.selPages.has(p.id) ? i + 1 : 0)).filter(Boolean);
   let out;
   try {
-    toast("Menyiapkan…", false, 20000);
+    toast(tr("Menyiapkan…"), false, 20000);
     out = await buildOutput(ids);
   } catch (e) {
     console.error(e);
@@ -2411,16 +2414,16 @@ async function shareSelected(kind) {
   if (kind === "image") await copyAsImages(nums, out.bytes, nums.map((_, i) => i));
   else {
     try {
-      const name = `${baseName()}-halaman-${compactRanges(nums)}.pdf`;
+      const name = `${baseName()}-${tr("halaman")}-${compactRanges(nums)}.pdf`;
       const path = await invoke("share_prepare", out.bytes, { headers: { "x-name": encodeURIComponent(name) } });
       await invoke("share_copy", { path });
-      toast(`${name} disalin`, false, 3000);
+      toast(tr("{name} disalin", { name }), false, 3000);
     } catch (e) {
       console.error(e);
-      return toast("Tidak bisa menyalin file.", true, 5000);
+      return toast(tr("Tidak bisa menyalin file."), true, 5000);
     }
   }
-  if (notes.length) setTimeout(() => toast(`Perhatian: ${notes.join("; ")}.`, true, 7000), 3000);
+  if (notes.length) setTimeout(() => toast(tr("Perhatian: {notes}.", { notes: notes.join("; ") }), true, 7000), 3000);
 }
 
 async function openShareMenu() {
@@ -2437,7 +2440,7 @@ async function openShareMenu() {
     if (run === shareRun) renderShareMenu("ready", ready);
   } catch (e) {
     console.error(e);
-    if (run === shareRun) renderShareMenu("error", /encrypt/i.test(String(e)) ? "PDF ini terenkripsi" : e);
+    if (run === shareRun) renderShareMenu("error", /encrypt/i.test(String(e)) ? tr("PDF ini terenkripsi") : e);
   }
 }
 
@@ -2455,28 +2458,28 @@ async function shareAction(act) {
       url: path, mimeType: "application/pdf", title: name,
       position: { x: r.left + r.width / 2, y: r.bottom, preferredEdge: "top" },
     }).catch((e) => {
-      if (!/cancel/i.test(String(e))) toast("Jendela Bagikan tidak bisa dibuka. Coba “Salin file PDF”.", true, 5000);
+      if (!/cancel/i.test(String(e))) toast(tr("Jendela Bagikan tidak bisa dibuka. Coba “Salin file PDF”."), true, 5000);
     });
   } else if (act === "copy") {
     closeShareMenu();
     try {
       await invoke("share_copy", { path });
-      toast(`${name} disalin`, false, 3000);
+      toast(tr("{name} disalin", { name }), false, 3000);
     } catch (e) {
       console.error(e);
-      toast("Tidak bisa menyalin file. Coba “Seret ke aplikasi lain”.", true, 5000);
+      toast(tr("Tidak bisa menyalin file. Coba “Seret ke aplikasi lain”."), true, 5000);
     }
   } else if (act === "email") {
     closeShareMenu();
     try {
       await invoke("share_email", { path });
-      toast("Membuka aplikasi email…", false, 3000);
+      toast(tr("Membuka aplikasi email…"), false, 3000);
     } catch (e) {
       console.error(e);
-      toast("Aplikasi email tidak bisa dibuka. Coba “Salin file PDF”.", true, 5000);
+      toast(tr("Aplikasi email tidak bisa dibuka. Coba “Salin file PDF”."), true, 5000);
     }
   } else if (act === "drag") {
-    toast("Tahan item ini, lalu tarik ke jendela aplikasi tujuan.", false, 4000);
+    toast(tr("Tahan item ini, lalu tarik ke jendela aplikasi tujuan."), false, 4000);
   } else if (act === "image" || act === "back") {
     renderShareMenu("ready", shareCache, act === "image" ? "image" : "main");
   } else if (act.startsWith("img-")) {
@@ -2509,7 +2512,7 @@ $("#share-menu").addEventListener("pointermove", (e) => {
     .then(() => setTimeout(closeShareMenu, 300))
     .catch((err) => {
       console.error(err);
-      toast("Tidak bisa menyeret file. Coba “Salin file PDF”.", true, 5000);
+      toast(tr("Tidak bisa menyeret file. Coba “Salin file PDF”."), true, 5000);
     });
 });
 document.addEventListener("pointerup", () => {
@@ -2558,18 +2561,18 @@ async function openCompress() {
   const paint = () => {
     list.innerHTML = LEVELS.map((l) => {
       const r = results.get(l.id);
-      let res = `<span class="cmp-res wait"><i class="spin"></i>menghitung…</span>`;
-      if (r instanceof Error) res = `<span class="cmp-res err">gagal</span>`;
+      let res = `<span class="cmp-res wait"><i class="spin"></i>${tr("menghitung…")}</span>`;
+      if (r instanceof Error) res = `<span class="cmp-res err">${tr("gagal")}</span>`;
       else if (r) {
         const pct = Math.round((1 - r.bytes.length / before) * 100);
         res = pct >= 3
           ? `<span class="cmp-res"><b>${fmtSize(r.bytes.length)}</b><em>−${pct}%</em></span>`
-          : `<span class="cmp-res same"><b>${fmtSize(r.bytes.length)}</b><em>sudah optimal</em></span>`;
+          : `<span class="cmp-res same"><b>${fmtSize(r.bytes.length)}</b><em>${tr("sudah optimal")}</em></span>`;
       }
       return `<label class="cmp-opt${chosen === l.id ? " on" : ""}">
         <input type="radio" name="cmp-level" value="${l.id}" ${chosen === l.id ? "checked" : ""}/>
         <span class="cmp-dot"></span>
-        <span class="cmp-txt"><b>${l.name}${l.rec ? ` <small>Disarankan</small>` : ""}</b><span>${l.hint.replace(/^Disarankan · /, "")}</span></span>
+        <span class="cmp-txt"><b>${tr(l.name)}${l.rec ? ` <small>${tr("Disarankan")}</small>` : ""}</b><span>${tr(l.hint).replace(/^(Disarankan|Recommended) · /, "")}</span></span>
         ${res}
       </label>`;
     }).join("");
@@ -2613,7 +2616,7 @@ async function openCompress() {
   const level = await done;
   if (level == null) return;
   const r = results.get(level);
-  const base = S.path ? S.path.replace(/\.pdf$/i, "") : "dokumen";
+  const base = S.path ? S.path.replace(/\.pdf$/i, "") : tr("dokumen");
   dlg.close();
   const path = await pickSavePath(`${base}-kecil.pdf`);
   if (!path) return;
@@ -2677,7 +2680,7 @@ async function editWatermark() {
   pushUndo();
   S.watermark = res === "remove" ? null : res;
   renderAllDecor();
-  toast(res === "remove" ? "Watermark dihapus." : "Watermark diterapkan ke semua halaman.");
+  toast(res === "remove" ? tr("Watermark dihapus.") : tr("Watermark diterapkan ke semua halaman."));
 }
 
 async function editPageNumbers() {
@@ -2688,12 +2691,12 @@ async function editPageNumbers() {
   pushUndo();
   S.pageNumbers = res === "remove" ? null : res;
   renderAllDecor();
-  toast(res === "remove" ? "Nomor halaman dihapus." : "Nomor halaman ditambahkan. Ikut menyesuaikan saat halaman diurutkan atau dihapus.", false, 4000);
+  toast(res === "remove" ? tr("Nomor halaman dihapus.") : tr("Nomor halaman ditambahkan. Ikut menyesuaikan saat halaman diurutkan atau dihapus."), false, 4000);
 }
 
 /** A logo for the watermark: decoded by the webview (so phone photos are upright), kept as PNG. */
 async function pickWatermarkImage() {
-  const path = await openDialog({ filters: [{ name: "Gambar", extensions: ["png", "jpg", "jpeg", "PNG", "JPG", "JPEG"] }] });
+  const path = await openDialog({ filters: [{ name: tr("Gambar"), extensions: ["png", "jpg", "jpeg", "PNG", "JPG", "JPEG"] }] });
   if (!path) return null;
   try {
     const bytes = new Uint8Array(await invoke("read_image", { path }));
@@ -2711,7 +2714,7 @@ async function pickWatermarkImage() {
     S.images[id] = c.toDataURL("image/png");
     return { id, ratio: c.height / c.width };
   } catch (e) {
-    toast(`Gambar tidak bisa dibuka: ${e}`, true, 5000);
+    toast(tr("Gambar tidak bisa dibuka: {e}", { e: tErr(e) }), true, 5000);
     return null;
   }
 }
@@ -2719,7 +2722,7 @@ async function pickWatermarkImage() {
 // ---------------------------------------------------------------------------
 // Split, password, images to PDF
 // ---------------------------------------------------------------------------
-const baseName = () => (S.name || "dokumen").replace(/\.pdf$/i, "");
+const baseName = () => (S.name || tr("dokumen")).replace(/\.pdf$/i, "");
 
 async function splitPdf() {
   if (!S.pdf) return;
@@ -2727,16 +2730,16 @@ async function splitPdf() {
   await removalQueue;
   const ranges = await splitDialog(S.pages.length);
   if (!ranges) return;
-  const dir = await openDialog({ directory: true, title: "Pilih folder untuk menyimpan hasil pisah", defaultPath: (await saveDir()) ?? (S.path ? dirname(S.path) : undefined) });
+  const dir = await openDialog({ directory: true, title: tr("Pilih folder untuk menyimpan hasil pisah"), defaultPath: (await saveDir()) ?? (S.path ? dirname(S.path) : undefined) });
   if (!dir || Array.isArray(dir)) return;
   const files = ranges.map(([a, b]) => ({ a, b, path: joinPath(dir, `${baseName()}-hal-${a === b ? a : `${a}-${b}`}.pdf`) }));
   const exist = await invoke("existing_paths", { paths: files.map((f) => f.path) });
-  if (exist.length && !(await ask(`${exist.length} file dengan nama yang sama sudah ada di folder itu dan akan ditimpa. Lanjutkan?`, { title: "PDFee", kind: "warning" }))) return;
+  if (exist.length && !(await ask(tr("{n} file dengan nama yang sama sudah ada di folder itu dan akan ditimpa. Lanjutkan?", { n: exist.length }), { title: "PDFee", kind: "warning" }))) return;
   const cache = {};
   let out = null;
   try {
     for (let i = 0; i < files.length; i++) {
-      toast(`Memisah… ${i + 1} / ${files.length}`, false, 60000);
+      toast(tr("Memisah… {i} / {n}", { i: i + 1, n: files.length }), false, 60000);
       const ids = S.pages.slice(files[i].a - 1, files[i].b).map((p) => p.id);
       out = await buildOutput(ids, cache);
       await invoke("write_file", out.bytes, { headers: { "x-path": encodeURIComponent(files[i].path) } });
@@ -2745,7 +2748,7 @@ async function splitPdf() {
     console.error(e);
     return toast(saveErrorText(e), true, 6000);
   }
-  await reportSaved(dir, out, ` · ${files.length} file PDF`);
+  await reportSaved(dir, out, " · " + tr("{n} file PDF", { n: files.length }));
 }
 
 /**
@@ -2780,17 +2783,17 @@ async function saveAsImages() {
     files = opt.pages.map((n) => ({ n, path: null }));
   }
   try {
-    toast("Menyiapkan…", false, 60000);
+    toast(tr("Menyiapkan…"), false, 60000);
     const out = await buildOutput(files.map((f) => S.pages[f.n - 1].id));
     if (!where) {
       where = await invoke("new_save_folder", { name: baseName() });
       for (const f of files) f.path = joinPath(where, `${f.n}.${ext}`);
     }
     await renderPageImages(out.bytes, files.map((_, i) => i), opt, async (i, bytes) => {
-      toast(`Menyimpan gambar… ${i + 1} / ${files.length}`, false, 60000);
+      toast(tr("Menyimpan gambar… {i} / {n}", { i: i + 1, n: files.length }), false, 60000);
       await invoke("write_image", bytes, { headers: { "x-path": encodeURIComponent(files[i].path) } });
     });
-    await reportSaved(where, out, files.length > 1 ? ` · ${files.length} gambar ${ext.toUpperCase()} di ${dirname(where).split(/[\\/]/).slice(-2).join("/")}` : "");
+    await reportSaved(where, out, files.length > 1 ? " · " + tr("{n} gambar {ext} di {dir}", { n: files.length, ext: ext.toUpperCase(), dir: dirname(where).split(/[\\/]/).slice(-2).join("/") }) : "");
   } catch (e) {
     console.error(e);
     toast(saveErrorText(e), true, 6000);
@@ -2820,7 +2823,7 @@ async function renderPageImages(bytes, indices, { format, dpi }, each) {
       await page.render({ canvasContext: ctx, viewport: vp, annotationMode: pdfjsLib.AnnotationMode.ENABLE }).promise;
       page.cleanup();
       const blob = await new Promise((res) => canvas.toBlob(res, format === "jpg" ? "image/jpeg" : "image/png", 0.92));
-      if (!blob) throw new Error("gambar terlalu besar");
+      if (!blob) throw new Error(tr("gambar terlalu besar"));
       await each(i, new Uint8Array(await blob.arrayBuffer()));
     }
   } finally {
@@ -2838,7 +2841,7 @@ async function protectPdf() {
   const path = await pickSavePath(`${baseName()}-terkunci.pdf`);
   if (!path) return;
   try {
-    toast("Mengunci & menyimpan…", false, 20000);
+    toast(tr("Mengunci & menyimpan…"), false, 20000);
     const out = await buildOutput();
     const locked = new Uint8Array(await invoke("protect_pdf", out.bytes, {
       headers: {
@@ -2847,7 +2850,7 @@ async function protectPdf() {
       },
     }));
     await invoke("write_file", locked, { headers: { "x-path": encodeURIComponent(path), "x-packed": "1" } });
-    await reportSaved(path, out, " · dikunci password");
+    await reportSaved(path, out, " · " + tr("dikunci password"));
   } catch (e) {
     console.error(e);
     toast(saveErrorText(e), true, 6000);
@@ -2874,7 +2877,7 @@ async function pageCanvas(n) {
 
 /** Pick a JPG/PNG and return it as a canvas (longest side at most 3000 px). */
 async function photoCanvas(path = null) {
-  path ??= await openDialog({ filters: [{ name: "Foto", extensions: ["jpg", "jpeg", "png", "JPG", "JPEG", "PNG"] }] });
+  path ??= await openDialog({ filters: [{ name: tr("Foto"), extensions: ["jpg", "jpeg", "png", "JPG", "JPEG", "PNG"] }] });
   if (!path || Array.isArray(path)) return null;
   const bytes = new Uint8Array(await invoke("read_image", { path }));
   const url = URL.createObjectURL(new Blob([bytes]));
@@ -2923,7 +2926,7 @@ async function openPasFoto() {
     try {
       initial = await photoCanvas();
     } catch (e) {
-      return toast(`Foto tidak bisa dibuka: ${e}`, true, 5000);
+      return toast(tr("Foto tidak bisa dibuka: {e}", { e: tErr(e) }), true, 5000);
     }
     if (!initial) return;
   }
@@ -2934,7 +2937,7 @@ async function openPasFoto() {
   try {
     if (res.action === "save") {
       const png = res.transparent; // JPG has no transparency
-      const name = `${S.pdf ? baseName() : "foto"}-pas-foto-${res.cm.join("x")}.${png ? "png" : "jpg"}`;
+      const name = `${S.pdf ? baseName() : tr("foto")}-${tr("pas-foto")}-${res.cm.join("x")}.${png ? "png" : "jpg"}`;
       const dir = await saveDir();
       const filters = [png ? { name: "PNG", extensions: ["png"] } : { name: "JPG", extensions: ["jpg", "jpeg"] }];
       const target = await saveDialog({ defaultPath: dir ? joinPath(dir, name) : name, filters });
@@ -2942,19 +2945,19 @@ async function openPasFoto() {
       const path = (png ? /\.png$/i : /\.jpe?g$/i).test(target) ? target : `${target}.${png ? "png" : "jpg"}`;
       const bytes = png ? await canvasBytes(res.canvas, "image/png") : await canvasBytes(res.canvas, "image/jpeg", 0.95);
       await invoke("write_image", bytes, { headers: { "x-path": encodeURIComponent(path) } });
-      toast(`Tersimpan: ${path.split(/[\\/]/).pop()}`, false, 4000);
+      toast(tr("Tersimpan: {name}", { name: path.split(/[\\/]/).pop() }), false, 4000);
     } else if (res.action === "copy") {
       await invoke("copy_image", await canvasBytes(res.canvas, "image/png"));
-      toast(`Pas foto ${label} disalin`, false, 3000);
+      toast(tr("Pas foto {size} disalin", { size: label }), false, 3000);
     } else if (res.action === "insert") {
       // real size on the page: cm -> PDF points
       const width = (res.cm[0] / 2.54) * 72;
-      startPlacement(res.canvas.toDataURL("image/png"), res.canvas.width, res.canvas.height, { width, label: `pas foto ${label}` });
-      toast(`Klik di halaman untuk menempatkan pas foto ${label}.`, false, 4000);
+      startPlacement(res.canvas.toDataURL("image/png"), res.canvas.width, res.canvas.height, { width, label: tr("pas foto {size}", { size: label }) });
+      toast(tr("Klik di halaman untuk menempatkan pas foto {size}.", { size: label }), false, 4000);
     }
   } catch (e) {
     console.error(e);
-    toast(res.action === "copy" ? "Tidak bisa menyalin gambar." : `Gagal menyimpan: ${e?.message || e}`, true, 5000);
+    toast(res.action === "copy" ? tr("Tidak bisa menyalin gambar.") : tr("Gagal menyimpan: {e}", { e: tErr(e) }), true, 5000);
   }
 }
 
@@ -2962,7 +2965,7 @@ const IMAGE_RE = /\.(jpe?g|png)$/i;
 
 async function imagesToPdf(paths = null) {
   if (!paths) {
-    const picked = await openDialog({ multiple: true, filters: [{ name: "Gambar", extensions: ["jpg", "jpeg", "png", "JPG", "JPEG", "PNG"] }] });
+    const picked = await openDialog({ multiple: true, filters: [{ name: tr("Gambar"), extensions: ["jpg", "jpeg", "png", "JPG", "JPEG", "PNG"] }] });
     paths = Array.isArray(picked) ? picked : picked ? [picked] : [];
   }
   if (!paths.length) return;
@@ -2971,7 +2974,7 @@ async function imagesToPdf(paths = null) {
   if (!opts) return;
   const toNew = opts.target === "new" || !S.pdf;
   if (toNew && S.pdf && !(await confirmDiscard())) return;
-  toast("Membuat PDF dari gambar…", false, 30000);
+  toast(tr("Membuat PDF dari gambar…"), false, 30000);
   const files = [];
   const failed = [];
   for (const path of paths) {
@@ -2988,9 +2991,9 @@ async function imagesToPdf(paths = null) {
       const doc = await PDFDocument.create();
       doc.setProducer("PDFee");
       failed.push(...(await addImagePages(doc, files, opts)));
-      if (!doc.getPageCount()) return toast("Tidak ada gambar yang bisa dipakai.", true, 5000);
+      if (!doc.getPageCount()) return toast(tr("Tidak ada gambar yang bisa dipakai."), true, 5000);
       const dir = dirname(paths[0]);
-      const name = paths.length === 1 ? paths[0].split(/[\\/]/).pop().replace(/\.[^.]+$/, "") : "gambar";
+      const name = paths.length === 1 ? paths[0].split(/[\\/]/).pop().replace(/\.[^.]+$/, "") : tr("gambar");
       if (!(await loadPdf(await doc.save(), joinPath(dir, `${name}.pdf`)))) return;
       S.isNew = true;
       setDirty(true);
@@ -3001,7 +3004,7 @@ async function imagesToPdf(paths = null) {
       failed.push(...bad);
       if (!srcs.length) {
         S.undo.pop();
-        return toast("Tidak ada gambar yang bisa dipakai.", true, 5000);
+        return toast(tr("Tidak ada gambar yang bisa dipakai."), true, 5000);
       }
       const entries = srcs.map((src) => ({ id: newId("p"), src, rot: 0 }));
       S.pages.push(...entries);
@@ -3010,10 +3013,10 @@ async function imagesToPdf(paths = null) {
     }
   } catch (e) {
     console.error(e);
-    return toast(`Gagal membuat PDF: ${e.message || e}`, true, 6000);
+    return toast(tr("Gagal membuat PDF: {e}", { e: tErr(e) }), true, 6000);
   }
-  if (failed.length) toast(`${failed.length} gambar dilewati (format tidak didukung): ${failed.slice(0, 3).join(", ")}${failed.length > 3 ? "…" : ""}`, true, 6000);
-  else toast(`${files.length} gambar jadi halaman PDF. Jangan lupa Simpan PDF.`, false, 4000);
+  if (failed.length) toast(tr("{n} gambar dilewati (format tidak didukung): {names}", { n: failed.length, names: failed.slice(0, 3).join(", ") + (failed.length > 3 ? "…" : "") }), true, 6000);
+  else toast(tp(files.length, "{n} gambar jadi halaman PDF. Jangan lupa Simpan PDF."), false, 4000);
 }
 
 // ---------------------------------------------------------------------------
@@ -3096,7 +3099,7 @@ function paintSearch() {
   const q = $("#search-input").value.trim();
   const count = $("#search-count");
   count.classList.toggle("none", !!q && !SR.hits.length);
-  count.textContent = !q ? "" : SR.hits.length ? `${SR.cur + 1} / ${SR.hits.length}` : "Tidak ditemukan";
+  count.textContent = !q ? "" : SR.hits.length ? `${SR.cur + 1} / ${SR.hits.length}` : tr("Tidak ditemukan");
   $("#search-prev").disabled = $("#search-next").disabled = SR.hits.length < 2;
   const z = S.zoom;
   SR.hits.forEach((h, i) => {
@@ -3214,7 +3217,24 @@ function bindTooltips() {
 // Wiring
 // ---------------------------------------------------------------------------
 hydrateIcons();
-if (IS_MAC) $$(".menu span").forEach((el) => (el.textContent = keys(el.textContent)));
+translateDom();
+const macKeys = () => { if (IS_MAC) $$(".menu span").forEach((el) => (el.textContent = keys(el.textContent))); };
+macKeys();
+const showVersion = () => ($("#about-version").textContent = tr("Versi {v}", { v: __APP_VERSION__ }));
+showVersion();
+// Language switched (About dialog): rebuild what code wrote, the static markup is done by i18n.js
+onLangChange(() => {
+  macKeys();
+  showVersion();
+  setDirty(S.dirty);
+  refreshUi();
+  applyTheme();
+  showDraftState(lastDraftState);
+  if (S.pdf) {
+    buildThumbs();
+    countFormFields();
+  } else renderDraftList();
+});
 document.addEventListener("focusout", (e) => { if (e.target.closest?.(".fld")) S.formSession = null; });
 $("#flatten").addEventListener("change", (e) => {
   S.flattenForm = e.target.checked;
@@ -3257,7 +3277,7 @@ async function loadMyStamps() {
 
 /** A photo or scan of a stamp, scaled to at most 1400 px. */
 async function pickStampImage() {
-  const path = await openDialog({ filters: [{ name: "Gambar", extensions: ["png", "jpg", "jpeg", "PNG", "JPG", "JPEG"] }] });
+  const path = await openDialog({ filters: [{ name: tr("Gambar"), extensions: ["png", "jpg", "jpeg", "PNG", "JPG", "JPEG"] }] });
   if (!path) return null;
   try {
     const bytes = new Uint8Array(await invoke("read_image", { path }));
@@ -3274,7 +3294,7 @@ async function pickStampImage() {
     return { canvas };
   } catch (e) {
     console.error(e);
-    toast("Gambar tidak bisa dibuka. Gunakan file JPG atau PNG.", true);
+    toast(tr("Gambar tidak bisa dibuka. Gunakan file JPG atau PNG."), true);
     return null;
   }
 }
@@ -3294,7 +3314,7 @@ async function openCustomStamp() {
       myStamps.push({ id, ...st });
     } catch (e) {
       console.error(e);
-      toast(`Stempel tidak bisa disimpan, tapi tetap bisa ditempatkan: ${e}`, true, 5000);
+      toast(tr("Stempel tidak bisa disimpan, tapi tetap bisa ditempatkan: {e}", { e: tErr(e) }), true, 5000);
     }
   }
   placeMyStamp(st);
@@ -3308,7 +3328,7 @@ async function removeMyStamp(id) {
     await invoke("stamp_delete", { id });
   } catch (e) {
     console.error(e);
-    toast("Stempel tidak bisa dihapus.", true);
+    toast(tr("Stempel tidak bisa dihapus."), true);
     return false;
   }
   myStamps.splice(myStamps.indexOf(st), 1);
@@ -3318,7 +3338,7 @@ async function removeMyStamp(id) {
 function placeMyStamp(st) {
   commitEditing();
   const { width, height } = customStampSize(st);
-  startPlacement(st.url, width, height, { width, label: "stempel custom", opacity: st.opacity });
+  startPlacement(st.url, width, height, { width, label: tr("stempel custom"), opacity: st.opacity });
 }
 
 const stampMenu = setupStampMenu($("#stamp-menu"), (def) => {
@@ -3350,7 +3370,7 @@ document.addEventListener("mouseleave", () => $("#place-ghost").classList.add("h
 async function pickFile() {
   const picked = await openDialog({
     multiple: true,
-    filters: [{ name: "PDF & gambar", extensions: ["pdf", "PDF", "jpg", "JPG", "jpeg", "JPEG", "png", "PNG"] }],
+    filters: [{ name: tr("PDF & gambar"), extensions: ["pdf", "PDF", "jpg", "JPG", "jpeg", "JPEG", "png", "PNG"] }],
   });
   const paths = Array.isArray(picked) ? picked : picked ? [picked] : [];
   const pdfs = paths.filter((p) => /\.pdf$/i.test(p));
@@ -3477,7 +3497,7 @@ window.addEventListener("keydown", (e) => {
   if (mod && k === "y") { e.preventDefault(); return redo(); }
   if (mod && k === "d" && o) { e.preventDefault(); return duplicate(o); }
   if (mod && k === "d" && S.sidebarActive && S.selPages.size) { e.preventDefault(); return bulkAction("dup"); }
-  if (mod && k === "c" && o) { S.clipboard = structuredClone(o); return toast("Disalin"); }
+  if (mod && k === "c" && o) { S.clipboard = structuredClone(o); return toast(tr("Disalin")); }
   if (mod && k === "v" && S.clipboard) {
     e.preventDefault();
     const target = entryOf(S.clipboard.page) ? S.clipboard : { ...S.clipboard, page: S.pages[0].id };
@@ -3525,7 +3545,7 @@ getCurrentWebview().onDragDropEvent(async (ev) => {
     if (t !== "drop") return;
     const img = ev.payload.paths.find((p) => IMAGE_RE.test(p));
     if (img) pfDrop.dispatchEvent(new CustomEvent("pf-file", { detail: img }));
-    else toast("Hanya foto JPG/PNG yang bisa dipakai.", true);
+    else toast(tr("Hanya foto JPG/PNG yang bisa dipakai."), true);
     return;
   }
   const target = dropTarget(ev.payload.position);
@@ -3547,16 +3567,16 @@ getCurrentWebview().onDragDropEvent(async (ev) => {
   const pdfs = ev.payload.paths.filter((p) => /\.pdf$/i.test(p));
   const imgs = ev.payload.paths.filter((p) => IMAGE_RE.test(p));
   if (!pdfs.length && imgs.length) return imagesToPdf(imgs);
-  if (!pdfs.length) return toast("Hanya file PDF atau gambar JPG/PNG yang bisa dibuka.", true);
+  if (!pdfs.length) return toast(tr("Hanya file PDF atau gambar JPG/PNG yang bisa dibuka."), true);
   if (!S.pdf) return openPaths(pdfs);
   if (target.overSidebar) return insertFiles(pdfs, target.idx);
-  const names = pdfs.length === 1 ? pdfs[0].split(/[\\/]/).pop() : `${pdfs.length} file PDF`;
+  const names = pdfs.length === 1 ? pdfs[0].split(/[\\/]/).pop() : tr("{n} file PDF", { n: pdfs.length });
   const choice = await choose({
-    title: `Tambahkan ${names}?`,
-    message: "Pilih apa yang ingin dilakukan dengan file ini.",
+    title: tr("Tambahkan {name}?", { name: names }),
+    message: tr("Pilih apa yang ingin dilakukan dengan file ini."),
     options: [
-      { id: "merge", icon: "merge", label: "Gabungkan ke dokumen ini", hint: "Halamannya ditambahkan di akhir dokumen" },
-      { id: "open", icon: "open", label: "Buka sebagai dokumen baru", hint: "Dokumen yang sedang terbuka ditutup" },
+      { id: "merge", icon: "merge", label: tr("Gabungkan ke dokumen ini"), hint: tr("Halamannya ditambahkan di akhir dokumen") },
+      { id: "open", icon: "open", label: tr("Buka sebagai dokumen baru"), hint: tr("Dokumen yang sedang terbuka ditutup") },
     ],
   });
   if (choice === "merge") insertFiles(pdfs, S.pages.length);
@@ -3587,7 +3607,7 @@ function applyTheme(animate = false) {
     root.dataset.theme = dark ? "dark" : "light";
     const btn = $("#btn-theme");
     btn.innerHTML = `<i class="ico">${dark ? ICONS.sun : ICONS.moon}</i>`;
-    btn.dataset.tip = dark ? "Mode terang" : "Mode gelap";
+    btn.dataset.tip = dark ? tr("Mode terang") : tr("Mode gelap");
     void root.offsetWidth;
     requestAnimationFrame(() => root.classList.remove("no-anim"));
   };

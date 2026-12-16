@@ -1,6 +1,7 @@
 // Signature dialog: pick a saved signature (one click), or create a new one by drawing
 // or uploading a photo (white background removed). Everything stays on this computer.
 import { ICONS } from "./icons.js";
+import { t } from "./i18n.js";
 
 const STORE_KEY = "pdfee.signatures";
 const OLD_KEY = "docseditor.signatures"; // before the rename to PDFee
@@ -199,9 +200,9 @@ export function setupSignatureDialog(onPlace) {
       const item = document.createElement("div");
       item.className = "saved-item checker";
       item.tabIndex = 0;
-      item.dataset.tip = "Klik untuk menempatkan";
-      item.innerHTML = `<img src="${url}" alt="Tanda tangan tersimpan" />
-        <button type="button" class="del" aria-label="Hapus tanda tangan ini">${ICONS.trash}</button>`;
+      item.dataset.tip = t("Klik untuk menempatkan");
+      item.innerHTML = `<img src="${url}" alt="${t("Tanda tangan tersimpan")}" />
+        <button type="button" class="del" aria-label="${t("Hapus tanda tangan ini")}">${ICONS.trash}</button>`;
       const pick = () => place(url);
       item.addEventListener("click", pick);
       item.addEventListener("keydown", (e) => { if (e.key === "Enter") pick(); });

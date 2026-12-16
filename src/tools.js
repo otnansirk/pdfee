@@ -5,9 +5,15 @@ import { ICONS } from "./icons.js";
 import { WM_DEFAULT, PN_DEFAULT, PN_FORMATS, decorItems, measureCss } from "./decor.js";
 import { FONTS } from "./fonts.js";
 import { removeWhite, trimToCanvas } from "./signature.js";
+import { t, tp, lang, setLang } from "./i18n.js";
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+/** t() for a word with two meanings: the dictionary holds it as "<id>|<context>". */
+const tc = (id, ctx) => {
+  const s = t(`${id}|${ctx}`);
+  return s === `${id}|${ctx}` ? id : s;
+};
 const WM_COLORS = ["#c0262d", "#1a3fb0", "#137a3a", "#5b6273", "#111111"];
 
 /** Show the tool dialog; `setup(body, done)` wires it. Resolves with what done() got. */
@@ -26,7 +32,7 @@ function modal({ icon, title, sub = "", body, okLabel, okIcon = "", danger = nul
         ${danger ? `<button type="button" class="ghost danger-text" data-act="danger">${danger}</button>` : ""}
         ${foot}
         <span class="spacer"></span>
-        <button type="button" class="ghost" data-act="cancel">Batal</button>
+        <button type="button" class="ghost" data-act="cancel">${t("Batal")}</button>
         <button type="submit" class="primary" data-act="ok">${okIcon ? ICONS[okIcon] : ""}<span>${okLabel}</span></button>
       </div>
     </form>`;
@@ -121,38 +127,38 @@ const previewHtml = `<div class="pv-page"><div class="pv-lines"><i></i><i></i><i
  * @returns {Promise<object|"remove"|null>}
  */
 export function watermarkDialog(current, env) {
-  const cfg = { ...WM_DEFAULT, ...(current || {}) };
+  const cfg = { ...WM_DEFAULT, text: t(WM_DEFAULT.text), ...(current || {}) };
   const body = `
     <div class="tool-grid">
       <div class="tool-fields">
-        ${seg("kind", [["text", "Teks"], ["image", "Gambar / logo"]], cfg.kind)}
+        ${seg("kind", [["text", t("Teks")], ["image", t("Gambar / logo")]], cfg.kind)}
         <div class="wm-text ${cfg.kind === "text" ? "" : "hidden"}">
-          <label class="fld-l">Teks
-            <input name="text" maxlength="60" value="${esc(cfg.text)}" placeholder="mis. RAHASIA, DRAFT, SALINAN" />
+          <label class="fld-l">${t("Teks")}
+            <input name="text" maxlength="60" value="${esc(cfg.text)}" placeholder="${esc(t("mis. RAHASIA, DRAFT, SALINAN"))}" />
           </label>
-          <div class="chips" data-chips>${["RAHASIA", "DRAFT", "SALINAN", "CONTOH", "JANGAN DISEBAR"].map((t) => `<button type="button">${t}</button>`).join("")}</div>
-          <div class="fld-l">Warna ${swatches("color", WM_COLORS, cfg.color)}</div>
-          <label class="fld-l">Ukuran huruf <span class="val" data-val="size"></span>
+          <div class="chips" data-chips>${["RAHASIA", "DRAFT", "SALINAN", "CONTOH", "JANGAN DISEBAR"].map((w) => `<button type="button">${esc(t(w))}</button>`).join("")}</div>
+          <div class="fld-l">${t("Warna")} ${swatches("color", WM_COLORS, cfg.color)}</div>
+          <label class="fld-l">${t("Ukuran huruf")} <span class="val" data-val="size"></span>
             <input name="size" type="range" min="16" max="160" step="2" value="${cfg.size}" />
           </label>
         </div>
         <div class="wm-image ${cfg.kind === "image" ? "" : "hidden"}">
-          <button type="button" class="ghost" data-pick>${ICONS.upload}<span>${cfg.img ? "Ganti gambar…" : "Pilih gambar…"}</span></button>
-          <label class="fld-l">Lebar <span class="val" data-val="imgWidth"></span>
+          <button type="button" class="ghost" data-pick>${ICONS.upload}<span>${cfg.img ? t("Ganti gambar…") : t("Pilih gambar…")}</span></button>
+          <label class="fld-l">${t("Lebar")} <span class="val" data-val="imgWidth"></span>
             <input name="imgWidth" type="range" min="0.1" max="1" step="0.05" value="${cfg.imgWidth}" />
           </label>
         </div>
-        <label class="fld-l">Transparansi <span class="val" data-val="opacity"></span>
+        <label class="fld-l">${t("Transparansi")} <span class="val" data-val="opacity"></span>
           <input name="opacity" type="range" min="0.05" max="1" step="0.05" value="${cfg.opacity}" />
         </label>
-        <div class="fld-l">Posisi ${seg("layout", [["center", "Tengah"], ["tile", "Berulang"]], cfg.layout)}</div>
-        <div class="fld-l">Kemiringan ${seg("angle", [[-45, "Diagonal"], [0, "Datar"], [45, "Diagonal turun"]], cfg.angle)}</div>
+        <div class="fld-l">${t("Posisi")} ${seg("layout", [["center", t("Tengah")], ["tile", t("Berulang")]], cfg.layout)}</div>
+        <div class="fld-l">${t("Kemiringan")} ${seg("angle", [[-45, t("Diagonal")], [0, t("Datar")], [45, t("Diagonal turun")]], cfg.angle)}</div>
       </div>
-      <div class="tool-preview">${previewHtml}<p class="dlg-sub">Pratinjau · berlaku untuk semua halaman</p></div>
+      <div class="tool-preview">${previewHtml}<p class="dlg-sub">${t("Pratinjau · berlaku untuk semua halaman")}</p></div>
     </div>`;
   return modal({
-    icon: "watermark", title: "Watermark", sub: "Teks atau logo di setiap halaman",
-    body, okLabel: current ? "Terapkan" : "Tambahkan", danger: current ? "Hapus watermark" : null, wide: true,
+    icon: "watermark", title: t("Watermark"), sub: t("Teks atau logo di setiap halaman"),
+    body, okLabel: current ? t("Terapkan") : t("Tambahkan"), danger: current ? t("Hapus watermark") : null, wide: true,
   }, (form, { error }) => {
     const pv = $(".pv-page", form);
     const show = () => {
@@ -188,15 +194,15 @@ export function watermarkDialog(current, env) {
       if (!img) return;
       cfg.img = img.id;
       cfg.imgRatio = img.ratio;
-      $("[data-pick] span", form).textContent = "Ganti gambar…";
+      $("[data-pick] span", form).textContent = t("Ganti gambar…");
       error("");
       show();
     });
     requestAnimationFrame(show);
     return {
       submit() {
-        if (cfg.kind === "text" && !cfg.text.trim()) { error("Isi teks watermark dulu."); return null; }
-        if (cfg.kind === "image" && !cfg.img) { error("Pilih gambar atau logo dulu."); return null; }
+        if (cfg.kind === "text" && !cfg.text.trim()) { error(t("Isi teks watermark dulu.")); return null; }
+        if (cfg.kind === "image" && !cfg.img) { error(t("Pilih gambar atau logo dulu.")); return null; }
         return { ...cfg, text: cfg.text.trim() };
       },
     };
@@ -213,30 +219,30 @@ export function pageNumberDialog(current, total) {
   const body = `
     <div class="tool-grid">
       <div class="tool-fields">
-        <div class="fld-l">Posisi
+        <div class="fld-l">${t("Posisi")}
           <div class="pos-grid">${posBtns}</div>
         </div>
-        <label class="fld-l">Format
-          <select name="format">${Object.entries(PN_FORMATS).map(([k, f]) => `<option value="${k}" ${k === cfg.format ? "selected" : ""}>${f.label}</option>`).join("")}</select>
+        <label class="fld-l">${t("Format")}
+          <select name="format">${Object.entries(PN_FORMATS).map(([k, f]) => `<option value="${k}" ${k === cfg.format ? "selected" : ""}>${esc(f.label)}</option>`).join("")}</select>
         </label>
         <div class="row2">
-          <label class="fld-l">Mulai di halaman
+          <label class="fld-l">${t("Mulai di halaman")}
             <input name="from" type="number" min="1" max="${total}" value="${cfg.from}" />
           </label>
-          <label class="fld-l">Nomor pertama
+          <label class="fld-l">${t("Nomor pertama")}
             <input name="start" type="number" min="0" max="9999" value="${cfg.start}" />
           </label>
         </div>
-        <p class="dlg-sub hint-line">Contoh: halaman sampul tidak diberi nomor → mulai di halaman 2, nomor pertama 1.</p>
-        <label class="fld-l">Ukuran huruf <span class="val" data-val="size"></span>
+        <p class="dlg-sub hint-line">${t("Contoh: halaman sampul tidak diberi nomor → mulai di halaman 2, nomor pertama 1.")}</p>
+        <label class="fld-l">${t("Ukuran huruf")} <span class="val" data-val="size"></span>
           <input name="size" type="range" min="7" max="20" step="1" value="${cfg.size}" />
         </label>
       </div>
-      <div class="tool-preview">${previewHtml}<p class="dlg-sub">Pratinjau halaman 2</p></div>
+      <div class="tool-preview">${previewHtml}<p class="dlg-sub">${t("Pratinjau halaman 2")}</p></div>
     </div>`;
   return modal({
-    icon: "hash", title: "Nomor halaman", sub: `${total} halaman`,
-    body, okLabel: current ? "Terapkan" : "Tambahkan", danger: current ? "Hapus nomor" : null, wide: true,
+    icon: "hash", title: t("Nomor halaman"), sub: tp(total, "{n} halaman"),
+    body, okLabel: current ? t("Terapkan") : t("Tambahkan"), danger: current ? t("Hapus nomor") : null, wide: true,
   }, (form, { error }) => {
     const pv = $(".pv-page", form);
     const show = () => {
@@ -259,8 +265,8 @@ export function pageNumberDialog(current, total) {
     requestAnimationFrame(show);
     return {
       submit() {
-        if (!(cfg.from >= 1 && cfg.from <= total)) { error(`"Mulai di halaman" harus antara 1 dan ${total}.`); return null; }
-        if (!(cfg.start >= 0)) { error("Nomor pertama tidak valid."); return null; }
+        if (!(cfg.from >= 1 && cfg.from <= total)) { error(t("\"Mulai di halaman\" harus antara 1 dan {total}.", { total })); return null; }
+        if (!(cfg.start >= 0)) { error(t("Nomor pertama tidak valid.")); return null; }
         return { ...cfg, from: Math.round(cfg.from), start: Math.round(cfg.start) };
       },
     };
@@ -273,12 +279,12 @@ export function pageNumberDialog(current, total) {
 /** "1-3, 5, 7-9" → [[1,3],[5,5],[7,9]] (1-based, inclusive); throws a readable message. */
 export function parseRanges(text, total) {
   const parts = text.split(/[,;\s]+/).filter(Boolean);
-  if (!parts.length) throw new Error("Isi rentang halaman, mis. 1-3, 4-8.");
+  if (!parts.length) throw new Error(t("Isi rentang halaman, mis. 1-3, 4-8."));
   return parts.map((p) => {
     const m = p.match(/^(\d+)(?:-(\d+))?$/);
-    if (!m) throw new Error(`"${p}" bukan rentang yang valid. Contoh: 1-3, 5, 7-9`);
+    if (!m) throw new Error(t("\"{p}\" bukan rentang yang valid. Contoh: 1-3, 5, 7-9", { p }));
     const a = +m[1], b = m[2] ? +m[2] : a;
-    if (a < 1 || b > total || a > b) throw new Error(`Rentang "${p}" di luar halaman 1–${total}.`);
+    if (a < 1 || b > total || a > b) throw new Error(t("Rentang \"{p}\" di luar halaman 1–{total}.", { p, total }));
     return [a, b];
   });
 }
@@ -287,18 +293,18 @@ export function splitDialog(total) {
   const st = { mode: total > 1 ? "each" : "ranges", n: 2, ranges: total > 3 ? `1-${Math.ceil(total / 2)}, ${Math.ceil(total / 2) + 1}-${total}` : "1" };
   const body = `
     <div class="tool-fields">
-      ${seg("mode", [["each", "Per halaman"], ["every", "Setiap N halaman"], ["ranges", "Rentang sendiri"]], st.mode)}
-      <label class="fld-l mode-every hidden">Jumlah halaman per file
+      ${seg("mode", [["each", t("Per halaman")], ["every", t("Setiap N halaman")], ["ranges", t("Rentang sendiri")]], st.mode)}
+      <label class="fld-l mode-every hidden">${t("Jumlah halaman per file")}
         <input name="n" type="number" min="1" max="${total}" value="${st.n}" />
       </label>
-      <label class="fld-l mode-ranges hidden">Rentang halaman
-        <input name="ranges" value="${st.ranges}" placeholder="mis. 1-3, 4-8, 9" />
+      <label class="fld-l mode-ranges hidden">${t("Rentang halaman")}
+        <input name="ranges" value="${st.ranges}" placeholder="${esc(t("mis. 1-3, 4-8, 9"))}" />
       </label>
       <div class="split-summary"></div>
     </div>`;
   return modal({
-    icon: "split", title: "Pisah PDF", sub: `${total} halaman · tiap bagian disimpan sebagai file sendiri`,
-    body, okLabel: "Pilih folder & simpan…", okIcon: "save",
+    icon: "split", title: t("Pisah PDF"), sub: tp(total, "{n} halaman · tiap bagian disimpan sebagai file sendiri"),
+    body, okLabel: esc(t("Pilih folder & simpan…")), okIcon: "save",
   }, (form, { error }) => {
     const compute = () => {
       if (st.mode === "each") return Array.from({ length: total }, (_, i) => [i + 1, i + 1]);
@@ -317,8 +323,8 @@ export function splitDialog(total) {
       try {
         const r = compute();
         error("");
-        const shown = r.slice(0, 8).map(([a, b]) => `<span>${a === b ? `hal. ${a}` : `hal. ${a}–${b}`}</span>`).join("");
-        box.innerHTML = `<b>${r.length} file</b>${shown}${r.length > 8 ? `<span>+${r.length - 8} lagi</span>` : ""}`;
+        const shown = r.slice(0, 8).map(([a, b]) => `<span>${a === b ? t("hal. {a}", { a }) : t("hal. {a}–{b}", { a, b })}</span>`).join("");
+        box.innerHTML = `<b>${tp(r.length, "{n} file")}</b>${shown}${r.length > 8 ? `<span>${t("+{n} lagi", { n: r.length - 8 })}</span>` : ""}`;
       } catch {
         box.innerHTML = ""; // the error is shown when the user submits
       }
@@ -351,23 +357,23 @@ export function exportImagesDialog(total, current) {
   const st = { which: total > 1 ? "all" : "current", ranges: total > 1 ? `1-${total}` : "1", format: "jpg", dpi: 150 };
   const body = `
     <div class="tool-fields">
-      <div class="fld-l">Halaman
-        ${seg("which", [["current", `Halaman ini (${current})`], ["all", "Semua"], ["ranges", "Pilih"]], st.which)}
+      <div class="fld-l">${t("Halaman")}
+        ${seg("which", [["current", t("Halaman ini ({n})", { n: current })], ["all", t("Semua")], ["ranges", t("Pilih")]], st.which)}
       </div>
-      <label class="fld-l which-ranges hidden">Nomor halaman
-        <input name="ranges" value="${st.ranges}" placeholder="mis. 1-3, 5" />
+      <label class="fld-l which-ranges hidden">${t("Nomor halaman")}
+        <input name="ranges" value="${st.ranges}" placeholder="${esc(t("mis. 1-3, 5"))}" />
       </label>
-      <div class="fld-l">Format
-        ${seg("format", [["jpg", "JPG · file kecil"], ["png", "PNG · paling tajam"]], st.format)}
+      <div class="fld-l">${t("Format")}
+        ${seg("format", [["jpg", t("JPG · file kecil")], ["png", t("PNG · paling tajam")]], st.format)}
       </div>
-      <div class="fld-l">Kualitas
-        ${seg("dpi", [[150, "Standar"], [300, "Tinggi"]], st.dpi)}
+      <div class="fld-l">${t("Kualitas")}
+        ${seg("dpi", [[150, t("Standar")], [300, t("Tinggi")]], st.dpi)}
       </div>
       <div class="split-summary"></div>
     </div>`;
   return modal({
-    icon: "image", title: "Simpan sebagai gambar", sub: `${total} halaman · tiap halaman jadi satu file gambar`,
-    body, okLabel: "Simpan…", okIcon: "save",
+    icon: "image", title: t("Simpan sebagai gambar"), sub: tp(total, "{n} halaman · tiap halaman jadi satu file gambar"),
+    body, okLabel: t("Simpan…"), okIcon: "save",
   }, (form, { error }) => {
     const compute = () => {
       if (st.which === "current") return [current];
@@ -382,7 +388,7 @@ export function exportImagesDialog(total, current) {
       try {
         const n = compute().length;
         error("");
-        box.innerHTML = `<b>${n} file ${st.format.toUpperCase()}</b>`;
+        box.innerHTML = `<b>${tp(n, "{n} file {fmt}", { fmt: st.format.toUpperCase() })}</b>`;
       } catch {
         box.innerHTML = ""; // the error is shown when the user submits
       }
@@ -413,8 +419,8 @@ export function exportImagesDialog(total, current) {
 const CREDITS = [
   ["pdf.js", "Mozilla", "Apache-2.0"],
   ["pdf-lib", "Andrew Dillon", "MIT"],
-  ["fontkit", "Devon Govett dkk.", "MIT"],
-  ["lopdf", "J-F-Liu dkk.", "MIT"],
+  ["fontkit", "Devon Govett {etal}", "MIT"],
+  ["lopdf", "J-F-Liu {etal}", "MIT"],
   ["image (Rust)", "PistonDevelopers", "MIT / Apache-2.0"],
   ["Tauri", "Tauri Programme", "MIT / Apache-2.0"],
   ["drag", "CrabNebula", "MIT / Apache-2.0"],
@@ -422,35 +428,48 @@ const CREDITS = [
   ["clipboard-rs", "ChurchTao", "MIT"],
   ["DejaVu fonts", "DejaVu team", "Bitstream Vera / Public domain"],
   ["ONNX Runtime", "Microsoft", "MIT"],
-  ["MODNet (pas foto)", "Zhanghan Ke dkk.", "Apache-2.0"],
-  ["YuNet (pas foto)", "Shiqi Yu dkk.", "MIT"],
+  ["MODNet ({pasfoto})", "Zhanghan Ke {etal}", "Apache-2.0"],
+  ["YuNet ({pasfoto})", "Shiqi Yu {etal}", "MIT"],
 ];
 
-/** "Tentang PDFee": version, privacy promise, license and the libraries we ship. */
+/** "Tentang PDFee": version, privacy promise, license, interface language and the libraries we ship. */
 export function aboutDialog(version) {
-  return modal({
-    icon: "logo",
-    title: "PDFee — PDF Easy Editor",
-    sub: `Versi ${version}`,
-    okLabel: "Tutup",
+  // Built as a function so a language switch can re-render the dialog in place.
+  const parts = () => ({
+    sub: t("Versi {v}", { v: version }),
+    ok: t("Tutup"),
     body: `
-      <p class="about-lead">Edit PDF sepenuhnya di komputer ini. Tidak ada dokumen yang dikirim ke server mana pun —
-        aplikasi ini bahkan tidak punya akses internet.</p>
-      <p class="about-meta">Perangkat lunak bebas, lisensi <b>GPL-3.0-or-later</b>.<br>
-        Kode sumber: <code>github.com/otnansirk/pdfee</code></p>
-      <h4 class="about-h">Dibangun dengan</h4>
-      <table class="about-credits">${CREDITS.map(([n, a, l]) => `
-        <tr><td><b>${n}</b><span>${a}</span></td><td>${l}</td></tr>`).join("")}
+      <p class="about-lead">${t("Edit PDF sepenuhnya di komputer ini. Tidak ada dokumen yang dikirim ke server mana pun.")}</p>
+      <p class="about-meta">${t("Perangkat lunak bebas, lisensi {license}.", { license: "<b>GPL-3.0-or-later</b>" })}<br>
+        ${t("Kode sumber:")} <code>github.com/otnansirk/pdfee</code></p>
+      <div class="fld-l about-lang" style="margin-bottom:14px">Bahasa / Language ${seg("lang", [["id", "Indonesia"], ["en", "English"]], lang())}</div>
+      <h4 class="about-h">${t("Dibangun dengan")}</h4>
+      <table class="about-credits">${CREDITS.map(([n, a, l]) => {
+        const fill = (x) => x.replace("{etal}", t("dkk.")).replace("{pasfoto}", t("pas foto"));
+        return `
+        <tr><td><b>${fill(n)}</b><span>${fill(a)}</span></td><td>${l}</td></tr>`;
+      }).join("")}
       </table>`,
-  }, (form) => {
+  });
+  const p = parts();
+  return modal({ icon: "logo", title: "PDFee — PDF Easy Editor", sub: p.sub, okLabel: p.ok, body: p.body }, (form) => {
     form.querySelector('[data-act="cancel"]').style.display = "none";
+    const bindLang = () => bindSeg(form, "lang", (v) => {
+      setLang(v);
+      const q = parts();
+      form.querySelector(".dlg-sub").textContent = q.sub;
+      form.querySelector('[data-act="ok"] span').textContent = q.ok;
+      form.querySelector(".tool-body").innerHTML = q.body;
+      bindLang();
+    });
+    bindLang();
   });
 }
 
 // ---------------------------------------------------------------------------
 // Custom stamp (Stempel custom): upload the office's stamp once, reuse it
 // ---------------------------------------------------------------------------
-const INKS = [["", "Asli"], ["#1f4fb8", "Biru"], ["#5b2c9e", "Ungu"], ["#c0262d", "Merah"], ["#1b1f2a", "Hitam"]];
+const INKS = [["", "Asli"], ["#1f4fb8", "Biru"], ["#5b2c9e", "Ungu"], ["#c0262d", "Merah"], ["#1b1f2a", "Hitam"]]; // labels go through t()
 
 /** Paint every pixel in the ink color; how dark it was decides how much ink there is. */
 function recolor(canvas, hex) {
@@ -488,43 +507,43 @@ export function customStampDialog(env) {
   let src = null;
   const cfg = { removeBg: true, threshold: 200, ink: "", opacity: 0.85 };
   const savedHtml = () => env.saved.map((st) => `
-    <div class="saved-item checker" tabindex="0" data-own="${st.id}" data-tip="Klik untuk menempatkan">
-      <img src="${st.url}" alt="Stempel tersimpan" style="opacity:${st.opacity}" />
-      <button type="button" class="del" data-del="${st.id}" aria-label="Hapus stempel ini">${ICONS.trash}</button>
+    <div class="saved-item checker" tabindex="0" data-own="${st.id}" data-tip="${esc(t("Klik untuk menempatkan"))}">
+      <img src="${st.url}" alt="${esc(t("Stempel tersimpan"))}" style="opacity:${st.opacity}" />
+      <button type="button" class="del" data-del="${st.id}" aria-label="${esc(t("Hapus stempel ini"))}">${ICONS.trash}</button>
     </div>`).join("");
   const body = `
     <section class="sig-section" data-saved-sec>
-      <div class="sec-title">Tersimpan <span>Klik untuk langsung menempatkan</span></div>
+      <div class="sec-title">${t("Tersimpan")} <span>${t("Klik untuk langsung menempatkan")}</span></div>
       <div class="saved-grid" data-saved>${savedHtml()}</div>
     </section>
     <section class="sig-section stamp-new">
-      <div class="sec-title">Upload baru</div>
+      <div class="sec-title">${t("Upload baru")}</div>
       <div class="tool-grid">
         <div class="tool-fields">
-          <label class="chk"><input name="removeBg" type="checkbox" checked /> Hapus latar putih / kertas</label>
-          <label class="fld-l" data-thr>Sensitivitas <span class="val" data-val="threshold"></span>
+          <label class="chk"><input name="removeBg" type="checkbox" checked /> ${t("Hapus latar putih / kertas")}</label>
+          <label class="fld-l" data-thr>${t("Sensitivitas")} <span class="val" data-val="threshold"></span>
             <input name="threshold" type="range" min="120" max="250" value="${cfg.threshold}" />
           </label>
-          <div class="fld-l">Warna tinta ${seg("ink", INKS.map(([v, l]) => [v, v ? `<i class="ink-dot" style="--c:${v}"></i>${l}` : l]), cfg.ink)}</div>
-          <label class="fld-l">Ketebalan tinta <span class="val" data-val="opacity"></span>
+          <div class="fld-l">${t("Warna tinta")} ${seg("ink", INKS.map(([v, l]) => [v, v ? `<i class="ink-dot" style="--c:${v}"></i>${t(l)}` : t(l)]), cfg.ink)}</div>
+          <label class="fld-l">${t("Ketebalan tinta")} <span class="val" data-val="opacity"></span>
             <input name="opacity" type="range" min="0.3" max="1" step="0.05" value="${cfg.opacity}" />
           </label>
-          <button type="button" class="ghost hidden" data-pick data-repick>${ICONS.upload}<span>Ganti foto</span></button>
+          <button type="button" class="ghost hidden" data-pick data-repick>${ICONS.upload}<span>${t("Ganti foto")}</span></button>
         </div>
         <div class="tool-preview">
-          <button type="button" class="stamp-pv empty" data-pick autofocus aria-label="Pilih foto stempel">
+          <button type="button" class="stamp-pv empty" data-pick autofocus aria-label="${esc(t("Pilih foto stempel"))}">
             <span class="pv-lines"><i></i><i></i><i style="width:55%"></i><i></i><i style="width:70%"></i></span>
             <img alt="" />
-            <span class="stamp-pv-hint">${ICONS.upload}<span>Klik untuk memilih foto / scan stempel (PNG, JPG)</span></span>
+            <span class="stamp-pv-hint">${ICONS.upload}<span>${t("Klik untuk memilih foto / scan stempel (PNG, JPG)")}</span></span>
           </button>
-          <p class="dlg-sub">Pratinjau di atas kertas</p>
+          <p class="dlg-sub">${t("Pratinjau di atas kertas")}</p>
         </div>
       </div>
     </section>`;
   return modal({
-    icon: "stamp", title: "Stempel Custom", sub: "Pilih yang tersimpan, atau upload stempel kantor Anda.",
-    body, okLabel: "Tempatkan", okIcon: "stamp", wide: true,
-    foot: `<label class="chk"><input id="stamp-remember" type="checkbox" checked /> Simpan untuk dipakai lagi</label>`,
+    icon: "stamp", title: t("Stempel Custom"), sub: t("Pilih yang tersimpan, atau upload stempel kantor Anda."),
+    body, okLabel: t("Tempatkan"), okIcon: "stamp", wide: true,
+    foot: `<label class="chk"><input id="stamp-remember" type="checkbox" checked /> ${t("Simpan untuk dipakai lagi")}</label>`,
   }, (form, { done, error }) => {
     const dlg = form.closest("dialog");
     const pvBox = $(".stamp-pv", form);
@@ -545,7 +564,7 @@ export function customStampDialog(env) {
       if (out) pv.src = out.toDataURL("image/png"); else pv.removeAttribute("src");
       pv.style.opacity = cfg.opacity;
       ok.disabled = !out;
-      error(src && !out ? "Gambar jadi kosong. Turunkan sensitivitas atau matikan “Hapus latar”." : "");
+      error(src && !out ? t("Gambar jadi kosong. Turunkan sensitivitas atau matikan “Hapus latar”.") : "");
     };
     bindSeg(form, "ink", (v) => { cfg.ink = v; show(); });
     form.addEventListener("input", (e) => {
@@ -583,10 +602,10 @@ export function customStampDialog(env) {
     show();
     return {
       submit() {
-        if (!out) { error(src ? "Gambar jadi kosong. Turunkan sensitivitas atau matikan “Hapus latar”." : "Pilih foto stempel dulu."); return null; }
+        if (!out) { error(src ? t("Gambar jadi kosong. Turunkan sensitivitas atau matikan “Hapus latar”.") : t("Pilih foto stempel dulu.")); return null; }
         const remember = $("#stamp-remember", dlg).checked;
         if (remember && env.saved.length >= env.max) {
-          error(`Sudah ada ${env.max} stempel tersimpan. Hapus salah satu, atau hilangkan centang “Simpan untuk dipakai lagi”.`);
+          error(t("Sudah ada {max} stempel tersimpan. Hapus salah satu, atau hilangkan centang “Simpan untuk dipakai lagi”.", { max: env.max }));
           return null;
         }
         return { url: out.toDataURL("image/png"), w: out.width, h: out.height, opacity: cfg.opacity, remember };
@@ -599,22 +618,22 @@ export function protectDialog() {
   const body = `
     <div class="tool-fields">
       <label class="fld-l">Password
-        <span class="pw-field"><input name="pw" type="password" autocomplete="new-password" placeholder="Minimal 4 karakter" />
-          <button type="button" class="icon-btn sm" data-eye aria-label="Tampilkan password">${ICONS.eye}</button></span>
+        <span class="pw-field"><input name="pw" type="password" autocomplete="new-password" placeholder="${esc(t("Minimal 4 karakter"))}" />
+          <button type="button" class="icon-btn sm" data-eye aria-label="${esc(t("Tampilkan password"))}">${ICONS.eye}</button></span>
       </label>
-      <label class="fld-l">Ulangi password
+      <label class="fld-l">${t("Ulangi password")}
         <input name="pw2" type="password" autocomplete="new-password" />
       </label>
       <div class="pw-meter"><i></i></div>
-      <div class="fld-l">Penerima boleh
-        <label class="chk"><input name="print" type="checkbox" checked /> Mencetak</label>
-        <label class="chk"><input name="copy" type="checkbox" checked /> Menyalin teks</label>
+      <div class="fld-l">${t("Penerima boleh")}
+        <label class="chk"><input name="print" type="checkbox" checked /> ${t("Mencetak")}</label>
+        <label class="chk"><input name="copy" type="checkbox" checked /> ${t("Menyalin teks")}</label>
       </div>
-      <p class="dlg-sub hint-line">Simpan password ini baik-baik: file tidak bisa dibuka tanpanya, dan tidak ada cara memulihkannya.</p>
+      <p class="dlg-sub hint-line">${t("Simpan password ini baik-baik: file tidak bisa dibuka tanpanya, dan tidak ada cara memulihkannya.")}</p>
     </div>`;
   return modal({
-    icon: "lock", title: "Simpan dengan password", sub: "Salinan PDF yang hanya bisa dibuka dengan password",
-    body, okLabel: "Simpan…", okIcon: "save",
+    icon: "lock", title: t("Simpan dengan password"), sub: t("Salinan PDF yang hanya bisa dibuka dengan password"),
+    body, okLabel: t("Simpan…"), okIcon: "save",
   }, (form, { error }) => {
     const pw = form.elements.pw, pw2 = form.elements.pw2;
     $("[data-eye]", form).onclick = () => {
@@ -627,13 +646,13 @@ export function protectDialog() {
       const score = (v.length >= 8) + (v.length >= 12) + (/[A-Z]/.test(v) && /[a-z]/.test(v)) + /\d/.test(v) + /[^A-Za-z0-9]/.test(v);
       const m = $(".pw-meter", form);
       m.dataset.level = !v ? "" : score <= 1 ? "weak" : score <= 3 ? "ok" : "strong";
-      m.dataset.label = !v ? "" : score <= 1 ? "Lemah" : score <= 3 ? "Cukup" : "Kuat";
+      m.dataset.label = !v ? "" : score <= 1 ? t("Lemah") : score <= 3 ? t("Cukup") : t("Kuat");
       error("");
     });
     return {
       submit() {
-        if (pw.value.length < 4) { error("Password minimal 4 karakter."); return null; }
-        if (pw.value !== pw2.value) { error("Password tidak sama."); return null; }
+        if (pw.value.length < 4) { error(t("Password minimal 4 karakter.")); return null; }
+        if (pw.value !== pw2.value) { error(t("Password tidak sama.")); return null; }
         return { password: pw.value, print: form.elements.print.checked, copy: form.elements.copy.checked };
       },
     };
@@ -647,14 +666,14 @@ export function imagesDialog(count, hasDoc) {
   const st = { size: "a4", margin: "small", target: hasDoc ? "append" : "new" };
   const body = `
     <div class="tool-fields">
-      <div class="fld-l">Ukuran halaman ${seg("size", [["a4", "A4"], ["letter", "Letter"], ["fit", "Sesuai gambar"]], st.size)}</div>
-      <div class="fld-l">Margin ${seg("margin", [["none", "Tanpa"], ["small", "Kecil"], ["big", "Lebar"]], st.margin)}</div>
-      ${hasDoc ? `<div class="fld-l">Tambahkan ke ${seg("target", [["append", "Dokumen ini (di akhir)"], ["new", "Dokumen baru"]], st.target)}</div>` : ""}
-      <p class="dlg-sub hint-line">Orientasi tiap halaman (tegak/mendatar) mengikuti gambarnya. Foto dari HP diputar otomatis.</p>
+      <div class="fld-l">${t("Ukuran halaman")} ${seg("size", [["a4", "A4"], ["letter", "Letter"], ["fit", t("Sesuai gambar")]], st.size)}</div>
+      <div class="fld-l">${t("Margin")} ${seg("margin", [["none", t("Tanpa")], ["small", t("Kecil")], ["big", tc("Lebar", "margin")]], st.margin)}</div>
+      ${hasDoc ? `<div class="fld-l">${t("Tambahkan ke")} ${seg("target", [["append", t("Dokumen ini (di akhir)")], ["new", t("Dokumen baru")]], st.target)}</div>` : ""}
+      <p class="dlg-sub hint-line">${t("Orientasi tiap halaman (tegak/mendatar) mengikuti gambarnya. Foto dari HP diputar otomatis.")}</p>
     </div>`;
   return modal({
-    icon: "image", title: "Gambar ke PDF", sub: `${count} gambar · satu gambar per halaman`,
-    body, okLabel: "Buat PDF",
+    icon: "image", title: t("Gambar ke PDF"), sub: tp(count, "{n} gambar · satu gambar per halaman"),
+    body, okLabel: t("Buat PDF"),
   }, (form) => {
     bindSeg(form, "size", (v) => (st.size = v));
     bindSeg(form, "margin", (v) => (st.margin = v));

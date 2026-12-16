@@ -1,17 +1,23 @@
 // Quick stamps: check marks, dates and rubber stamps ("DISETUJUI", "LUNAS", ...).
+// Labels and stamp words are Indonesian here and go through t() when shown or placed, so a
+// newly placed stamp is in the interface language.
 // Marks and dates become normal text objects (crisp, editable); rubber stamps are drawn
 // on a canvas once and placed as images.
 import { ICONS } from "./icons.js";
+import { t, lang } from "./i18n.js";
 
 export const HIGHLIGHT_COLORS = ["#fff176", "#b9f6ca", "#ffc6dd", "#b3e5fc"];
 
-const MONTHS = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
+const MONTHS = {
+  id: ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"],
+  en: ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"],
+};
 
 export function todayShort(d = new Date()) {
   return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()}`;
 }
 export function todayLong(d = new Date()) {
-  return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+  return `${d.getDate()} ${(MONTHS[lang()] || MONTHS.id)[d.getMonth()]} ${d.getFullYear()}`;
 }
 
 const K = 3; // canvas pixels per PDF unit, for sharp previews/stamps
@@ -107,19 +113,19 @@ export function setupStampMenu(menu, onPick, onCustom) {
   function render() {
     const short = todayShort(), long = todayLong();
     menu.innerHTML = `
-      <div class="stamp-sec">Tanda</div>
+      <div class="stamp-sec">${t("Tanda")}</div>
       <div class="stamp-row">${MARKS.map((m) => `
-        <button class="stamp-mark" data-mark="${m.id}" style="color:${m.color}" data-tip="${m.label}">${m.str}</button>`).join("")}
+        <button class="stamp-mark" data-mark="${m.id}" style="color:${m.color}" data-tip="${t(m.label)}">${m.str}</button>`).join("")}
       </div>
-      <div class="stamp-sec">Tanggal hari ini</div>
+      <div class="stamp-sec">${t("Tanggal hari ini")}</div>
       <button class="stamp-line" data-date="short"><span class="stamp-date">${short}</span></button>
       <button class="stamp-line" data-date="long"><span class="stamp-date">${long}</span></button>
-      <div class="stamp-sec">Cap <label class="chk"><input id="stamp-date" type="checkbox" checked /> dengan tanggal</label></div>
+      <div class="stamp-sec">${t("Cap")} <label class="chk"><input id="stamp-date" type="checkbox" checked /> ${t("dengan tanggal")}</label></div>
       <div class="stamp-caps">${CAPS.map((c, i) => `
-        <button class="stamp-cap" data-cap="${i}" style="--c:${c.color}">${c.word}</button>`).join("")}
+        <button class="stamp-cap" data-cap="${i}" style="--c:${c.color}">${t(c.word)}</button>`).join("")}
       </div>
-      <button class="stamp-custom" data-custom>${ICONS.stamp}<span>Stempel custom</span></button>
-      <p class="stamp-hint">${ICONS.select} Shift+klik saat menempatkan untuk menempel berkali-kali.</p>`;
+      <button class="stamp-custom" data-custom>${ICONS.stamp}<span>${t("Stempel custom")}</span></button>
+      <p class="stamp-hint">${ICONS.select} ${t("Shift+klik saat menempatkan untuk menempel berkali-kali.")}</p>`;
   }
 
   menu.addEventListener("click", (e) => {
@@ -132,13 +138,14 @@ export function setupStampMenu(menu, onPick, onCustom) {
     }
     if (b.dataset.mark) {
       const m = MARKS.find((x) => x.id === b.dataset.mark);
-      def = { kind: "text", label: m.label.toLowerCase(), ...m, ...textPreview(m) };
+      def = { kind: "text", ...m, label: t(m.label), ...textPreview(m) };
     } else if (b.dataset.date) {
-      const t = { str: b.dataset.date === "short" ? todayShort() : todayLong(), size: 11, color: "#111111", bold: false };
-      def = { kind: "text", label: "tanggal", ...t, ...textPreview(t) };
+      const d = { str: b.dataset.date === "short" ? todayShort() : todayLong(), size: 11, color: "#111111", bold: false };
+      def = { kind: "text", label: t("tanggal"), ...d, ...textPreview(d) };
     } else if (b.dataset.cap) {
       const c = CAPS[+b.dataset.cap];
-      def = { kind: "image", label: `cap ${c.word}`, ...rubberStamp(c.word, c.color, withDate()) };
+      const word = t(c.word);
+      def = { kind: "image", label: t("cap {word}", { word }), ...rubberStamp(word, c.color, withDate()) };
     }
     if (def) {
       menu.classList.add("hidden");

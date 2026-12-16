@@ -6,7 +6,7 @@
 
 export const WM_DEFAULT = {
   kind: "text",        // "text" | "image"
-  text: "RAHASIA",
+  text: "RAHASIA",     // shown through t() in the dialog, so a new watermark is in the interface language
   color: "#c0262d",
   opacity: 0.18,
   size: 72,            // pt, text
@@ -28,11 +28,15 @@ export const PN_DEFAULT = {
   margin: 28,          // distance from the page edge (pt, ~1 cm)
 };
 
+// The text is printed into the PDF, so it does not follow the interface language: Indonesian and
+// English formats are both offered. Labels are shown as they are (they are samples of the output).
 export const PN_FORMATS = {
   n: { label: "1", fn: (n) => `${n}` },
   nt: { label: "1 / 10", fn: (n, t) => `${n} / ${t}` },
   hal: { label: "Halaman 1", fn: (n) => `Halaman ${n}` },
   halt: { label: "Halaman 1 dari 10", fn: (n, t) => `Halaman ${n} dari ${t}` },
+  page: { label: "Page 1", fn: (n) => `Page ${n}` },
+  paget: { label: "Page 1 of 10", fn: (n, t) => `Page ${n} of ${t}` },
   dash: { label: "- 1 -", fn: (n) => `- ${n} -` },
 };
 
