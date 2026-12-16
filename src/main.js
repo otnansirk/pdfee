@@ -608,6 +608,9 @@ let renderGen = 0;
 function buildPages({ thumbs = true } = {}) {
   renderGen++;
   const container = $("#pages");
+  // the last rendered picture of each page, shown (stretched) until the new render replaces it
+  // copied while still on screen: a GPU canvas loses its pixels once it is taken out of the page
+  const prev = new Map([...container.querySelectorAll(".page")].map((d) => [d.dataset.id, copyCanvas(d.querySelector("canvas.render"))]));
   container.innerHTML = "";
   observer?.disconnect();
   observer = new IntersectionObserver(
@@ -622,6 +625,11 @@ function buildPages({ thumbs = true } = {}) {
     div.style.width = `${Math.floor(vp.width)}px`;
     div.style.height = `${Math.floor(vp.height)}px`;
     div.innerHTML = `<canvas class="render"></canvas><div class="overlay tool-${S.tool}"></div>`;
+    const old = prev.get(entry.id);
+    if (old?.dataset.look && old.dataset.look === pageLook(entry)) {
+      div.querySelector("canvas.render").replaceWith(old);
+      if (old.dataset.zoom === String(S.zoom)) div.dataset.rendered = renderKey(entry); // still sharp
+    }
     container.appendChild(div);
     attachOverlay(div.querySelector(".overlay"), entry.id);
     observer.observe(div);
@@ -636,10 +644,26 @@ function buildPages({ thumbs = true } = {}) {
   if (SR.open) paintSearch();
 }
 
+/** A copy of a rendered picture (with its look/zoom tags), or null if it has none yet. */
+function copyCanvas(src) {
+  if (!src?.dataset.look || !src.width) return null;
+  const c = document.createElement("canvas");
+  c.className = src.className;
+  c.width = src.width;
+  c.height = src.height;
+  c.getContext("2d").drawImage(src, 0, 0);
+  Object.assign(c.dataset, src.dataset);
+  return c;
+}
+
+/** What a page looks like (source, its edited version, rotation): a picture is reusable while equal. */
+const pageLook = (entry) => `${entry.src}|${S.srcVersion[entry.src] || 0}|${rotationOf(entry)}`;
+const renderKey = (entry) => `${S.zoom}|${pageLook(entry)}`;
+
 async function renderCanvas(div, force = false) {
   const gen = renderGen;
   const entry0 = entryOf(div.dataset.id);
-  const key = `${S.zoom}|${entry0 ? S.srcVersion[entry0.src] || 0 : 0}`;
+  const key = entry0 ? renderKey(entry0) : "";
   if (!force && div.dataset.rendered === key) return;
   div.dataset.rendered = key;
   const entry = entryOf(div.dataset.id);
@@ -657,11 +681,14 @@ async function renderCanvas(div, force = false) {
     return;
   }
   if (gen !== renderGen || !div.isConnected) return;
+  canvas.dataset.look = pageLook(entry);
+  canvas.dataset.zoom = String(S.zoom);
   div.querySelector("canvas.render").replaceWith(canvas);
 }
 
 function buildThumbs() {
   const wrap = $("#thumbs");
+  const prev = new Map([...wrap.querySelectorAll(".thumb")].map((t) => [t.dataset.id, copyCanvas(t.querySelector(".frame canvas"))]));
   wrap.innerHTML = "";
   $("#page-count").textContent = S.pages.length;
   S.pages.forEach((entry, idx) => {
@@ -685,8 +712,17 @@ function buildThumbs() {
       if (a) pageAction(entry.id, a);
     });
     bindThumbDrag(t, entry);
+    const old = prev.get(entry.id);
+    if (old?.dataset.look === pageLook(entry)) t.querySelector(".frame canvas").replaceWith(old);
+    else {
+      // blank until rendered, but already with the page's shape (a bare canvas is 300 x 150)
+      const vp = viewportOf(entry);
+      const c = t.querySelector(".frame canvas");
+      c.width = 300;
+      c.height = Math.round((300 * vp.height) / vp.width);
+    }
     wrap.appendChild(t);
-    renderThumb(entry);
+    if (old?.dataset.look !== pageLook(entry)) renderThumb(entry);
     markThumb(entry.id);
   });
   updateCurrentPage();
@@ -1048,6 +1084,7 @@ async function renderThumb(entry) {
   } catch {
     return;
   }
+  c.dataset.look = pageLook(entry);
   const cur = document.querySelector(`.thumb[data-id="${entry.id}"] canvas`);
   if (cur) cur.replaceWith(c);
 }

@@ -407,9 +407,12 @@ body.dragover-side #sidebar { background: var(--drop-soft); }
 }
 .sel-bar { position: relative; }
 .sel-share-menu { right: auto; width: 290px; font-weight: 400; color: var(--text); }
-.sel-actions { display: flex; justify-content: space-between; }
-.sel-actions button { color: var(--text-2); background: var(--panel); box-shadow: var(--shadow-sm), 0 0 0 1px var(--line); }
-.sel-actions button:hover:not(:disabled) { color: var(--sel); background: var(--panel); }
+.sel-actions {
+  display: flex; gap: 1px; padding: 3px; border-radius: 8px;
+  background: var(--panel); box-shadow: var(--shadow-sm), 0 0 0 1px var(--line);
+}
+.sel-actions .icon-btn.sm { flex: 1; min-width: 0; justify-content: center; padding: 6px 0; border-radius: 6px; color: var(--text-2); background: transparent; }
+.sel-actions button:hover:not(:disabled) { color: var(--sel); background: var(--sel-soft); }
 .sel-actions button.danger:hover:not(:disabled) { color: #fff; background: var(--accent); }
 .sel-actions svg { width: 16px; height: 16px; display: block; }
 .add-wrap { position: relative; }
