@@ -610,6 +610,10 @@ html.no-anim, html.no-anim *, html.no-anim *::before, html.no-anim *::after { tr
 #btn-tools .chev { width: 14px; height: 14px; margin-left: -3px; color: var(--text-3); }
 .tools-menu { top: calc(100% + 8px); bottom: auto; left: auto; right: 0; width: 300px; z-index: 60; }
 .menu button:disabled { opacity: .4; }
+.menu-lang { display: flex; align-items: center; gap: 10px; padding: 6px 10px; }
+.menu-lang > .ico { width: 18px; height: 18px; color: var(--text-2); }
+.menu-lang > b { flex: 1; }
+.menu-lang .seg-row button { flex: none; padding: 4px 12px; font-size: 12px; font-weight: 600; }
 .menu-sep { height: 1px; background: var(--line); margin: 4px 6px; }
 .link-btn {
   margin-top: 10px; color: var(--text-2); font-size: 13px; padding: 6px 10px; border-radius: 8px;

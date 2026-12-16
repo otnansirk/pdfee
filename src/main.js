@@ -3163,6 +3163,14 @@ $("#btn-tools").addEventListener("click", (e) => {
   menu.querySelectorAll("[data-need-doc]").forEach((b) => (b.disabled = !S.pdf));
   menu.classList.toggle("hidden");
 });
+// Interface language: the ID | EN switch in the Alat menu (the menu stays open to show the result)
+const showLangSwitch = () => $$("#lang-switch [data-lang]").forEach((b) => b.classList.toggle("on", b.dataset.lang === lang()));
+showLangSwitch();
+$("#lang-switch").addEventListener("click", (e) => {
+  e.stopPropagation();
+  const b = e.target.closest("[data-lang]");
+  if (b) setLang(b.dataset.lang);
+});
 $("#tools-menu").addEventListener("click", (e) => {
   const b = e.target.closest("[data-tool-act]");
   if (!b || b.disabled) return;
@@ -3226,6 +3234,7 @@ showVersion();
 onLangChange(() => {
   macKeys();
   showVersion();
+  showLangSwitch();
   setDirty(S.dirty);
   refreshUi();
   applyTheme();

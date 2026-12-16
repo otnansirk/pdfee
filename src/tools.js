@@ -5,7 +5,7 @@ import { ICONS } from "./icons.js";
 import { WM_DEFAULT, PN_DEFAULT, PN_FORMATS, decorItems, measureCss } from "./decor.js";
 import { FONTS } from "./fonts.js";
 import { removeWhite, trimToCanvas } from "./signature.js";
-import { t, tp, lang, setLang } from "./i18n.js";
+import { t, tp } from "./i18n.js";
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -442,7 +442,6 @@ export function aboutDialog(version) {
       <p class="about-lead">${t("Edit PDF sepenuhnya di komputer ini. Tidak ada dokumen yang dikirim ke server mana pun.")}</p>
       <p class="about-meta">${t("Perangkat lunak bebas, lisensi {license}.", { license: "<b>GPL-3.0-or-later</b>" })}<br>
         ${t("Kode sumber:")} <code>github.com/otnansirk/pdfee</code></p>
-      <div class="fld-l about-lang" style="margin-bottom:14px">Bahasa / Language ${seg("lang", [["id", "Indonesia"], ["en", "English"]], lang())}</div>
       <h4 class="about-h">${t("Dibangun dengan")}</h4>
       <table class="about-credits">${CREDITS.map(([n, a, l]) => {
         const fill = (x) => x.replace("{etal}", t("dkk.")).replace("{pasfoto}", t("pas foto"));
@@ -454,15 +453,6 @@ export function aboutDialog(version) {
   const p = parts();
   return modal({ icon: "logo", title: "PDFee — PDF Easy Editor", sub: p.sub, okLabel: p.ok, body: p.body }, (form) => {
     form.querySelector('[data-act="cancel"]').style.display = "none";
-    const bindLang = () => bindSeg(form, "lang", (v) => {
-      setLang(v);
-      const q = parts();
-      form.querySelector(".dlg-sub").textContent = q.sub;
-      form.querySelector('[data-act="ok"] span').textContent = q.ok;
-      form.querySelector(".tool-body").innerHTML = q.body;
-      bindLang();
-    });
-    bindLang();
   });
 }
 

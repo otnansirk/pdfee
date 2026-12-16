@@ -54,6 +54,7 @@ export default {
 
   // ---- index.html: sidebar
   "Daftar halaman": "Pages",
+  "Bahasa": "Language",
   "Putar halaman terpilih": "Rotate selected pages",
   "Duplikat halaman terpilih · Ctrl+D": "Duplicate selected pages · Ctrl+D",
   "Simpan halaman terpilih sebagai PDF baru": "Save selected pages as a new PDF",
