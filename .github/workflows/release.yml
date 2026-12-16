@@ -70,10 +70,16 @@ jobs:
             🌐 Website & guide: https://pdfee.pages.dev/
 
             ### What's new
-            - **Duplicate pages**: copy a page together with everything you added on it (text,
-              signatures, stamps, images…) so you don't have to edit the same thing again. Use the copy
-              button on a page thumbnail, or select several pages in the sidebar and press Ctrl+D.
-              Each copy is a separate page, so later changes to one don't affect the other.
+            - **English and Indonesian**: the app follows your system language. Switch any time
+              under Tools → Language; it changes right away, no restart needed.
+            - **Check for updates**: in About PDFee. This is the only time the app goes online, it
+              only asks GitHub for the latest version number, and only when you click it.
+              Your documents never leave your computer.
+            - The app version is shown in the Tools menu.
+            - Smoother page handling: no more blinking or squashed thumbnails when you zoom, rotate,
+              move or duplicate pages. New pages show a loading placeholder until they are ready,
+              and the sidebar no longer jitters while you scroll.
+            - Cleaner action bar for selected pages.
 
             ### Download
             | System | File |
