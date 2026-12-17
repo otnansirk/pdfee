@@ -402,7 +402,8 @@ const fingerprint = (bytes) => `${bytes.length}-${fnv(bytes)}`;
 
 function draftState() {
   const used = new Set(S.objects.filter((o) => o.img).map((o) => o.img));
-  for (const o of S.objects) if (o.scan?.photo) used.add(o.scan.photo); // to edit the scan again later
+  // originals, to edit a scan / pas foto again later
+  for (const o of S.objects) for (const id of [o.scan?.photo, o.pasfoto?.photo]) if (id) used.add(id);
   if (S.watermark?.img) used.add(S.watermark.img);
   return JSON.stringify({
     v: 1, uid, pages: S.pages, objects: S.objects, removals: S.removals,
@@ -2001,7 +2002,7 @@ function placePending(pageId, px, py, keepGoing = false) {
   const o = p.make
     ? { id: newId("o"), page: pageId, ...p.make(px - width / 2, py - height / 2) }
     : { id: newId("o"), page: pageId, type: "image", img: p.img, x: px - width / 2, y: py - height / 2, w: width, h: height,
-        ...(p.opacity != null && p.opacity < 1 ? { opacity: p.opacity } : {}) };
+        ...(p.opacity != null && p.opacity < 1 ? { opacity: p.opacity } : {}), ...(p.photo ? { photo: true } : {}) };
   S.objects.push(o);
   renderObjects(pageId);
   if (keepGoing) return;
@@ -2170,7 +2171,11 @@ function buildCtxbar() {
   } else if (kind === "rect") {
     html += `<span class="label">${tr("Warna")}</span>${swatchesHtml(src.color, "color")}`;
   } else if (kind === "image") {
-    html += `<span class="label">${tr("Tanda tangan / gambar")}</span>`;
+    // photos (scans, pasted pictures, pas foto) can be opened again in the scanner or as a pas foto
+    html += o && (o.scan || o.photo)
+      ? `<button data-act="img-scan" class="with-label" data-tip="${tr("Rapikan seperti hasil scan")}">${ICONS.scan}<span>${tr("Scan")}</span></button>
+         <button data-act="img-pasfoto" class="with-label" data-tip="${tr("Jadikan pas foto")}">${ICONS.portrait}<span>${tr("Pas foto")}</span></button>`
+      : `<span class="label">${tr("Tanda tangan / gambar")}</span>`;
   }
   if (o && ROTATABLE.has(o.type)) {
     const shown = o.angle ? Math.round(o.angle > 180 ? o.angle - 360 : o.angle) : 0;
@@ -2241,6 +2246,8 @@ function bindCtxbar() {
       case "del": return deleteSelected();
       case "cancel-place": return setTool("select");
       case "unrotate": return o && o.angle && applyProp((x) => delete x.angle);
+      case "img-scan": return o && rescanImage(o);
+      case "img-pasfoto": return o && pasFotoImage(o);
     }
   });
   bar.addEventListener("change", (e) => {
@@ -3052,7 +3059,7 @@ async function openPasFoto() {
     } else if (res.action === "insert") {
       // real size on the page: cm -> PDF points
       const width = (res.cm[0] / 2.54) * 72;
-      startPlacement(res.canvas.toDataURL("image/png"), res.canvas.width, res.canvas.height, { width, label: tr("pas foto {size}", { size: label }) });
+      startPlacement(res.canvas.toDataURL(res.transparent ? "image/png" : "image/jpeg", 0.95), res.canvas.width, res.canvas.height, { width, label: tr("pas foto {size}", { size: label }), photo: true });
       toast(tr("Klik di halaman untuk menempatkan pas foto {size}.", { size: label }), false, 4000);
     }
   } catch (e) {
@@ -3188,6 +3195,76 @@ async function openScanner(paths = null) {
   }
 }
 
+/** A picture of S.images as a canvas. */
+async function imageCanvas(imgId) {
+  const img = new Image();
+  img.src = S.images[imgId];
+  await img.decode();
+  const c = document.createElement("canvas");
+  c.width = img.naturalWidth;
+  c.height = img.naturalHeight;
+  c.getContext("2d").drawImage(img, 0, 0);
+  return c;
+}
+
+/** Swap the picture of an image object; the new one fits inside the old box, centred. */
+function replacePicture(o, url, w, h, extra = {}) {
+  const k = Math.min(o.w / w, o.h / h);
+  const nw = w * k, nh = h * k;
+  applyProp((x) => {
+    const img = newId("img");
+    S.images[img] = url;
+    Object.assign(x, { img, x: x.x + (x.w - nw) / 2, y: x.y + (x.h - nh) / 2, w: nw, h: nh }, extra);
+    for (const k in extra) if (extra[k] === undefined) delete x[k];
+    keepOnPage(x);
+  });
+}
+
+/** "Scan" on a picture: open it in the scanner (again, with the corners used last time). */
+async function rescanImage(o) {
+  commitEditing();
+  // the original photo: kept by an earlier scan, else the picture itself
+  const photoId = o.scan?.photo || o.pasfoto?.photo || o.img;
+  let canvas;
+  try { canvas = await imageCanvas(photoId); } catch { return toast(tr("Gambar tidak bisa dibuka."), true); }
+  const item = newScanItem(canvas, "", o.scan ? { corners: o.scan.corners, rot: o.scan.rot } : null);
+  const res = await scannerDialog({ hasDoc: true, edit: true, mode: o.scan?.mode }, [item]);
+  if (!res) return;
+  const it = res.items[0];
+  const c = renderScan(it.canvas, { corners: it.corners, rot: it.rot, mode: res.mode });
+  const url = res.mode === "bw" ? c.toDataURL("image/png") : c.toDataURL("image/jpeg", 0.85);
+  replacePicture(o, url, c.width, c.height, { scan: { photo: photoId, corners: it.corners, rot: it.rot, mode: res.mode }, photo: true, pasfoto: undefined });
+}
+
+/** "Pas foto" on a picture: make an ID photo of it, which takes its place at its real size. */
+async function pasFotoImage(o) {
+  commitEditing();
+  // always from the original photo (never the cropped result), with last time's framing
+  const photoId = o.pasfoto?.photo || o.scan?.photo || o.img;
+  let canvas;
+  try { canvas = await imageCanvas(photoId); } catch { return toast(tr("Gambar tidak bisa dibuka."), true); }
+  canvas.fileName = tr("Gambar di halaman");
+  const res = await pasFotoDialog({ pages: 0, current: 1, pageThumb, renderPage: pageCanvas, pickFile: photoCanvas }, canvas, { replace: true, look: o.pasfoto?.look });
+  if (!res) return;
+  if (res.action === "copy") {
+    try { await invoke("copy_image", await canvasBytes(res.canvas, "image/png")); toast(tr("Pas foto {size} disalin", { size: res.label }), false, 3000); } catch { toast(tr("Tidak bisa menyalin gambar."), true); }
+    return;
+  }
+  const url = res.transparent ? res.canvas.toDataURL("image/png") : res.canvas.toDataURL("image/jpeg", 0.95);
+  // its real size (cm → points), centred where the picture was
+  const w = (res.cm[0] / 2.54) * 72, h = (res.cm[1] / 2.54) * 72;
+  // another photo picked in the dialog becomes the original
+  let source = photoId;
+  if (res.source) { source = newId("img"); S.images[source] = res.source.toDataURL("image/jpeg", 0.9); }
+  applyProp((x) => {
+    const img = newId("img");
+    S.images[img] = url;
+    Object.assign(x, { img, x: x.x + (x.w - w) / 2, y: x.y + (x.h - h) / 2, w, h, photo: true, pasfoto: { photo: source, look: res.look } });
+    delete x.scan;
+    keepOnPage(x);
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Paste from other apps (Ctrl+V): copied text → a text box, a copied picture or picture files →
 // an image on the page. An object copied inside PDFee is pasted while nothing newer was copied.
@@ -3294,7 +3371,7 @@ function pastePictures(list) {
     const img = newId("img");
     S.images[img] = pictureUrl(canvas, png);
     const off = i * 16; // several at once: fanned out a little
-    last = { id: newId("o"), page: spot.pageId, type: "image", img, w, h,
+    last = { id: newId("o"), page: spot.pageId, type: "image", img, w, h, photo: true,
       x: (spot.centered ? spot.x - w / 2 : spot.x) + off, y: (spot.centered ? spot.y - h / 2 : spot.y) + off };
     keepOnPage(last);
     S.objects.push(last);

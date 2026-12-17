@@ -201,9 +201,12 @@ export function renderPas(a, st, W, H) {
  *        pageThumb(n) → element (the page as in the sidebar, edits included),
  *        renderPage(n) → canvas, pickFile() → canvas (with .fileName) | null }.
  * `initial`: a canvas to start from (no PDF open), else the current page is used.
- * Resolves to null or { action: "save" | "copy" | "insert", cm: [w, h], label, canvas }.
+ * `opts.replace`: the photo is a picture on a page, and the result takes its place ("Terapkan").
+ * `opts.look`: the framing and options used last time on this photo, to start from.
+ * Resolves to null or { action: "save" | "copy" | "insert" | "replace", cm: [w, h], label, canvas,
+ *   look, source } — `source` is the photo used when it isn't `initial` (another one was picked).
  */
-export function pasFotoDialog(env, initial = null) {
+export function pasFotoDialog(env, initial = null, opts = {}) {
   const hasPages = env.pages > 0;
   const body = `
     <div class="pf-wrap">
@@ -255,11 +258,11 @@ export function pasFotoDialog(env, initial = null) {
   const foot = `
     <button type="button" class="ghost" data-act="copy" disabled>${t("Salin")}</button>
     ${hasPages ? `<button type="button" class="ghost" data-act="insert" disabled>${t("Sisipkan ke PDF")}</button>` : ""}`;
-  return modal({ icon: "portrait", title: t("Buat pas foto"), body, okLabel: t("Simpan JPG…"), okIcon: "save", wide: true, foot }, (form, { done, error }) => {
+  return modal({ icon: "portrait", title: t("Buat pas foto"), body, okLabel: opts.replace ? t("Terapkan") : t("Simpan JPG…"), okIcon: opts.replace ? "" : "save", wide: true, foot }, (form, { done, error }) => {
     const $ = (s) => form.querySelector(s);
     const cv = $(".pf-preview"), stage = $(".pf-stage");
     const actions = [...form.querySelectorAll('[data-act="copy"], [data-act="insert"], [data-act="ok"]')];
-    let a = null, run = 0;
+    let a = null, run = 0, look = opts.look || null, fromInitial = !!initial;
     const st = { angle: 0, cx: 0, cy: 0, outH: 1, bg: BG_COLORS[0], bright: 0, size: "3x4" };
 
     const cm = () => {
@@ -291,6 +294,20 @@ export function pasFotoDialog(env, initial = null) {
       $(".pf-deg").textContent = `${deg}°`;
     };
     const resetFrame = () => { Object.assign(st, a.frame); syncRot(); paint(); };
+    // put back the framing and options of last time (controls included)
+    const restoreLook = (l) => {
+      Object.assign(st, { angle: l.angle, cx: l.cx, cy: l.cy, outH: l.outH });
+      syncRot();
+      if (l.size === "custom") { form.elements.cw.value = l.cw; form.elements.ch.value = l.ch; }
+      form.querySelector(`[data-seg="size"] [data-v="${l.size}"]`)?.click();
+      form.elements.bright.value = String(l.bright || 0);
+      st.bright = l.bright || 0;
+      const sw = form.querySelector(`[data-sw="bg"] button[data-c="${l.bg}"]`);
+      if (sw) sw.click();
+      else if (l.bg === "asli" || l.bg === "none") form.querySelector(`[data-${l.bg}]`).click();
+      else { form.elements.bgc.value = l.bg; pickBg(l.bg); }
+      paint();
+    };
 
     async function load(getSrc) {
       const my = ++run;
@@ -302,7 +319,8 @@ export function pasFotoDialog(env, initial = null) {
         const res = await analysePhoto(src, (msg) => my === run && setBusy(msg));
         if (my !== run) return false;
         a = res;
-        resetFrame();
+        if (look) restoreLook(look); else resetFrame();
+        look = null;
         if (!a.face) error(t("Wajah tidak ditemukan. Atur posisinya dengan menggeser foto."));
       } catch (e) {
         console.error(e);
@@ -345,6 +363,7 @@ export function pasFotoDialog(env, initial = null) {
     const fromFile = (path) => load(async () => {
       const c = await env.pickFile(path);
       if (c) {
+        fromInitial = false;
         $(".pf-file").textContent = c.fileName || t("Foto dari file");
         $(".pf-sub").textContent = t("Klik untuk ganti foto");
         form.querySelectorAll(".pf-page.on").forEach((x) => x.classList.remove("on"));
@@ -373,7 +392,7 @@ export function pasFotoDialog(env, initial = null) {
       const special = v === "asli" || v === "none";
       $("[data-asli]").classList.toggle("on", v === "asli");
       $("[data-none]").classList.toggle("on", v === "none");
-      $('[data-act="ok"] span').textContent = v === "none" ? t("Simpan PNG…") : t("Simpan JPG…");
+      if (!opts.replace) $('[data-act="ok"] span').textContent = v === "none" ? t("Simpan PNG…") : t("Simpan JPG…");
       if (special || !BG_COLORS.includes(v)) form.querySelectorAll('[data-sw="bg"] button').forEach((b) => b.classList.remove("on"));
       $(".pf-custom").classList.toggle("on", !special && !BG_COLORS.includes(v));
       paint();
@@ -422,7 +441,8 @@ export function pasFotoDialog(env, initial = null) {
       const size = cm();
       const [W, H] = pasPixels(size);
       const transparent = st.bg === "none" && !!a.person;
-      return { action, cm: size, label: cmLabel(size), transparent, canvas: renderPas(a, st, W, H) };
+      const look = { angle: st.angle, cx: st.cx, cy: st.cy, outH: st.outH, bg: st.bg, bright: st.bright, size: st.size, cw: size[0], ch: size[1] };
+      return { action, cm: size, label: cmLabel(size), transparent, canvas: renderPas(a, st, W, H), look, source: fromInitial ? null : a.src };
     };
     form.querySelector('[data-act="copy"]').onclick = () => a && done(result("copy"));
     const ins = form.querySelector('[data-act="insert"]');
@@ -433,7 +453,7 @@ export function pasFotoDialog(env, initial = null) {
       paint();
       load(() => (initial ? initial : env.renderPage(env.current)));
     });
-    return { submit: () => (a ? result("save") : null) };
+    return { submit: () => (a ? result(opts.replace ? "replace" : "save") : null) };
   });
 }
 

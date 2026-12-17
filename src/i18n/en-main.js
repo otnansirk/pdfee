@@ -335,4 +335,11 @@ export default {
   // Paste
   "Hanya teks dan gambar yang bisa ditempel.": "Only text and pictures can be pasted.",
   "Gambar di clipboard tidak bisa dibaca.": "The picture on the clipboard couldn't be read.",
+  // Picture actions
+  "Rapikan seperti hasil scan": "Clean up like a scan",
+  "Scan": "Scan",
+  "Jadikan pas foto": "Make an ID photo",
+  "Pas foto": "ID photo",
+  "Gambar tidak bisa dibuka.": "The picture couldn't be opened.",
+  "Gambar di halaman": "Picture on the page",
 };

@@ -8,19 +8,22 @@ import { detectCorners, fullCorners, renderScan, shrink } from "./scan.js";
 
 const PREVIEW_SRC = 1000; // px: the photo copy the editor and the preview work on (fast)
 
-/** Starting state for one photo: corners found (or the whole photo), not turned. */
-export function newScanItem(canvas, name = "") {
-  const found = detectCorners(canvas);
+/** Starting state for one photo: corners found (or the whole photo), not turned; or `preset` ones. */
+export function newScanItem(canvas, name = "", preset = null) {
   const prev = shrink(canvas, PREVIEW_SRC);
+  if (preset) return { canvas, name, corners: preset.corners.map((p) => p.slice()), found: true, rot: preset.rot || 0, prev };
+  const found = detectCorners(canvas);
   return { canvas, name, corners: found || fullCorners(canvas, 0.03), found: !!found, rot: 0, prev };
 }
 
 /**
  * env: { hasDoc, pickPhotos() → Promise<{canvas, name}[]> } · items: from newScanItem().
+ * With env.edit (one picture already on a page, env.mode its last look): no photo list, no layout.
  * Resolves to null or { items, mode, layout: "page" | "merge", target: "new" | "append" }.
  */
 export function scannerDialog(env, items) {
-  const st = { mode: "doc", layout: "page", target: env.hasDoc ? "append" : "new", cur: 0 };
+  const st = { mode: env.mode || "doc", layout: "page", target: env.hasDoc ? "append" : "new", cur: 0 };
+  const edit = !!env.edit;
   const body = `
     <div class="sc-wrap">
       <div class="sc-left">
@@ -40,22 +43,22 @@ export function scannerDialog(env, items) {
           <span class="spacer"></span>
           <span class="sc-hint">${t("Geser titik ke pojok kertas")}</span>
         </div>
-        <div class="sc-strip"></div>
+        <div class="sc-strip ${edit ? "hidden" : ""}"></div>
       </div>
       <div class="tool-fields sc-right">
         <div class="sc-result-box"><canvas class="sc-result"></canvas></div>
         <div class="fld-l">${t("Mode")}
           ${seg("mode", [["doc", t("Dokumen")], ["bw", t("Hitam putih")], ["gray", t("Abu-abu")], ["color", t("Warna asli")]], st.mode)}
         </div>
-        <div class="fld-l">${t("Susunan")}
+        ${edit ? "" : `<div class="fld-l">${t("Susunan")}
           ${seg("layout", [["page", t("Satu per halaman")], ["merge", t("Gabung di satu halaman")]], st.layout)}
-        </div>
-        ${env.hasDoc ? `<div class="fld-l">${t("Tambahkan ke")}
+        </div>`}
+        ${env.hasDoc && !edit ? `<div class="fld-l">${t("Tambahkan ke")}
           ${seg("target", [["append", t("Dokumen ini (di akhir)")], ["new", t("Dokumen baru")]], st.target)}</div>` : ""}
       </div>
     </div>`;
-  const okLabel = () => (st.target === "append" ? t("Tambahkan ke PDF") : t("Buat PDF"));
-  return modal({ icon: "scan", title: t("Scan dokumen"), sub: tp(items.length, "{n} foto"), body, okLabel: okLabel(), wide: true }, (form) => {
+  const okLabel = () => (edit ? t("Terapkan") : st.target === "append" ? t("Tambahkan ke PDF") : t("Buat PDF"));
+  return modal({ icon: "scan", title: t("Scan dokumen"), sub: edit ? "" : tp(items.length, "{n} foto"), body, okLabel: okLabel(), wide: true }, (form) => {
     const $ = (s) => form.querySelector(s);
     const stage = $(".sc-stage"), photo = $(".sc-photo"), result = $(".sc-result");
     const handles = [...form.querySelectorAll(".sc-h")];
@@ -241,8 +244,8 @@ export function scannerDialog(env, items) {
 
     // ---- options for all photos
     bindSeg(form, "mode", (v) => { st.mode = v; paintResult(); });
-    bindSeg(form, "layout", (v) => (st.layout = v));
-    if (env.hasDoc) bindSeg(form, "target", (v) => { st.target = v; setOk(); });
+    if (!edit) bindSeg(form, "layout", (v) => (st.layout = v));
+    if (env.hasDoc && !edit) bindSeg(form, "target", (v) => { st.target = v; setOk(); });
 
     const ro = new ResizeObserver(() => paintPhoto());
     ro.observe(stage);
