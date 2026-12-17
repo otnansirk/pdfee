@@ -13,12 +13,15 @@ and Indonesian.
 - **True redaction**: text and images under the box are removed from the file, not just covered
 - Fill in PDF forms
 - Organize pages: rotate, reorder, delete, duplicate, merge several PDFs, extract pages
+  (from the sidebar, beside each page, or with a right-click)
 - Compress PDFs (3 levels)
 - Watermark (text or logo) and page numbers
 - Split a PDF into several files
 - Save with a password (AES-256 encryption)
 - Images (JPG/PNG) to PDF, and pages to images
 - **ID photo**: make passport/ID photos in standard sizes with a new background color
+- **Document scanner**: phone photos of documents and receipts become clean, straight scans
+- Paste text and pictures from other apps (Ctrl+V / ⌘V)
 - Text search (Ctrl+F / ⌘F)
 - **Share** straight to WhatsApp, Telegram, email… without saving a file first
 - Automatic drafts: unsaved work can be continued later

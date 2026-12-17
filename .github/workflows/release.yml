@@ -70,12 +70,21 @@ jobs:
             🌐 Website & guide: https://pdfee.pages.dev/
 
             ### What's new
-            - **Text alignment**: align multi-line text left, center or right.
-            - **More fonts**: Open Sans, Crimson Text and Kalam (handwriting style), next to
-              Helvetica, Times and Courier. The font list shows each font in its own style.
-              The fonts are included in the app (works offline) and embedded in the saved PDF,
-              so it looks the same on every computer.
-            - Text on screen now has exactly the same spacing as in the saved PDF.
+            - **Document scanner**: turn phone photos of documents, receipts or IDs into clean,
+              straight scans. The paper is found automatically (drag the corners to adjust),
+              with Document, Black & white, Grey and Original colour looks. Put several
+              receipts together on one page, or one scan per page.
+            - **Copy or save scans right away**: copy or save the scans as a PDF or as images
+              straight from the scanner, without opening them in the editor first.
+            - **Paste from other apps** (Ctrl+V / ⌘V): text, screenshots and copied image files
+              go straight onto the page.
+            - **Edit pictures again**: select a picture on a page to clean it up like a scan or
+              turn it into an ID photo. The original photo is kept, so you can redo it later.
+            - **Page actions on the page itself**: hover a page to rotate, move, duplicate, share
+              or delete it, or right-click the page for the same menu.
+            - **New start screen**: "Open PDF" and "Scan document" side by side, with your recent
+              work listed below.
+            - Smoother zooming: no more white pages when zooming quickly.
 
             ### Download
             | System | File |
