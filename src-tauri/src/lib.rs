@@ -318,6 +318,13 @@ async fn copy_image(app: tauri::AppHandle, request: Request<'_>) -> Result<(), S
     tauri::async_runtime::spawn_blocking(move || share::copy_image(&app, png)).await.map_err(|e| e.to_string())?
 }
 
+/// Paste into PDFee: what is on the clipboard (see share::read_clipboard for the format).
+#[tauri::command]
+async fn read_clipboard(app: tauri::AppHandle) -> Result<Response, String> {
+    let out = tauri::async_runtime::spawn_blocking(move || share::read_clipboard(&app)).await.map_err(|e| e.to_string())??;
+    Ok(Response::new(out))
+}
+
 #[tauri::command]
 async fn share_drag(app: tauri::AppHandle, window: tauri::Window, path: String) -> Result<(), String> {
     let p = share::check(&app, &path)?;
@@ -424,7 +431,7 @@ pub fn run() {
         })
         .manage(OpenedFiles::default())
         .invoke_handler(tauri::generate_handler![
-            read_file, prepare_pdf, redact_pdf, compress_pdf, write_file, write_image, initial_files, opened_files,
+            read_file, read_clipboard, prepare_pdf, redact_pdf, compress_pdf, write_file, write_image, initial_files, opened_files,
             draft_write, draft_read, draft_list, draft_delete, protect_pdf, read_image, existing_paths,
             share_prepare, share_caps, share_copy, share_prepare_image, share_copy_files, copy_image, share_drag, share_email,
             stamp_save, stamp_list, stamp_read, stamp_delete, save_dir, new_save_folder

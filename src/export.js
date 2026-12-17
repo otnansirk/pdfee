@@ -146,7 +146,8 @@ export async function buildPdf(S, bytes, loadFallback, loadFont = fetchFont) {
       } else if (o.type === "image") {
         let img = imgCache.get(o.img);
         if (!img) {
-          img = await doc.embedPng(dataUrlToBytes(S.images[o.img]));
+          const url = S.images[o.img];
+          img = url.startsWith("data:image/jpeg") ? await doc.embedJpg(dataUrlToBytes(url)) : await doc.embedPng(dataUrlToBytes(url));
           imgCache.set(o.img, img);
         }
         const [x, y] = toPdf(...turn(o.x, o.y + o.h));

@@ -15,6 +15,8 @@ import { watermarkDialog, pageNumberDialog, splitDialog, protectDialog, imagesDi
 import { decorItems, measureCss } from "./decor.js";
 import { addImagePages } from "./images.js";
 import { pasFotoDialog } from "./pasfoto.js";
+import { scannerDialog, newScanItem } from "./scanner.js";
+import { renderScan } from "./scan.js";
 import { t as tr, tp, tErr, lang, setLang, onLangChange, translateDom } from "./i18n.js";
 import { openUrl } from "@tauri-apps/plugin-opener";
 
@@ -61,6 +63,7 @@ const S = {
   editing: null,
   pending: null,
   clipboard: null,
+  clipboardSig: null, // system clipboard when the object was copied (see pasteFromClipboard)
   formValues: {},       // form field name -> value (only fields the user changed)
   watermark: null,      // see decor.js (document-wide, drawn on every page)
   pageNumbers: null,
@@ -399,6 +402,7 @@ const fingerprint = (bytes) => `${bytes.length}-${fnv(bytes)}`;
 
 function draftState() {
   const used = new Set(S.objects.filter((o) => o.img).map((o) => o.img));
+  for (const o of S.objects) if (o.scan?.photo) used.add(o.scan.photo); // to edit the scan again later
   if (S.watermark?.img) used.add(S.watermark.img);
   return JSON.stringify({
     v: 1, uid, pages: S.pages, objects: S.objects, removals: S.removals,
@@ -1210,6 +1214,7 @@ async function rotateObjects(entry, delta) {
       [o.w0, o.h0] = [o.h, o.w];
     } else if (o.type === "image") {
       o.img = await rotateImage(o.img, delta);
+      if (o.scan) o.scan.rot = (o.scan.rot + delta) % 360;
     }
     [o.w, o.h] = [o.h, o.w];
     o.x = Math.min(a[0], b[0]);
@@ -1229,7 +1234,8 @@ async function rotateImage(imgId, delta) {
   ctx.rotate((delta * Math.PI) / 180);
   ctx.drawImage(img, -img.naturalWidth / 2, -img.naturalHeight / 2);
   const id = newId("img");
-  S.images[id] = c.toDataURL("image/png");
+  // a photo stays a JPEG (as PNG it would be many times bigger)
+  S.images[id] = S.images[imgId].startsWith("data:image/jpeg") ? c.toDataURL("image/jpeg", 0.9) : c.toDataURL("image/png");
   return id;
 }
 
@@ -3055,6 +3061,288 @@ async function openPasFoto() {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Scan dokumen (scanner.js, scan.js): phone photos of papers → straight, clean scans on A4 pages
+// ---------------------------------------------------------------------------
+const A4 = [595.28, 841.89];
+
+/** Photos picked by the user, as canvases (longest side at most 3000 px). */
+async function pickScanPhotos(paths = null) {
+  if (!paths) {
+    const picked = await openDialog({ multiple: true, filters: [{ name: tr("Foto"), extensions: ["jpg", "jpeg", "png", "JPG", "JPEG", "PNG"] }] });
+    paths = Array.isArray(picked) ? picked : picked ? [picked] : [];
+  }
+  const out = [];
+  for (const path of paths) {
+    try {
+      const c = await photoCanvas(path);
+      if (c) out.push({ canvas: c, name: c.fileName, path });
+    } catch {
+      toast(tr("Foto tidak bisa dibuka: {e}", { e: path.split(/[\\/]/).pop() }), true, 4000);
+    }
+  }
+  return out;
+}
+
+/**
+ * Where scans go on A4 pages (points). "page": one per page, landscape pages for landscape scans;
+ * a scan with the paper's own A4 shape fills its page, others get a margin.
+ * "merge": up to 8 per portrait page, in the grid that shows them biggest.
+ */
+function layoutScans(sizes, layout) {
+  const pages = [];
+  if (layout === "page") {
+    for (const [w, h] of sizes) {
+      const [pw, ph] = w > h ? [A4[1], A4[0]] : A4;
+      const a4ish = Math.abs((Math.max(w, h) / Math.min(w, h)) / (A4[1] / A4[0]) - 1) < 0.04;
+      const m = a4ish ? 0 : 24;
+      const k = Math.min((pw - 2 * m) / w, (ph - 2 * m) / h);
+      pages.push({ size: [pw, ph], boxes: [{ x: (pw - w * k) / 2, y: (ph - h * k) / 2, w: w * k, h: h * k }] });
+    }
+    return pages;
+  }
+  const per = Math.ceil(sizes.length / Math.ceil(sizes.length / 8)); // spread evenly over pages
+  const [pw, ph] = A4, m = 28, gap = 14;
+  for (let start = 0; start < sizes.length; start += per) {
+    const group = sizes.slice(start, start + per);
+    let best = null;
+    for (let cols = 1; cols <= group.length; cols++) {
+      const rows = Math.ceil(group.length / cols);
+      const cw = (pw - 2 * m - (cols - 1) * gap) / cols, ch = (ph - 2 * m - (rows - 1) * gap) / rows;
+      const area = group.reduce((s, [w, h]) => s + w * h * Math.min(cw / w, ch / h) ** 2, 0);
+      if (!best || area > best.area) best = { cols, rows, cw, ch, area };
+    }
+    const { cols, rows, cw, ch } = best;
+    // the grid as a whole is centred on the page
+    const gx = (pw - (cols * cw + (cols - 1) * gap)) / 2, gy = (ph - (rows * ch + (rows - 1) * gap)) / 2;
+    pages.push({
+      size: [pw, ph],
+      boxes: group.map(([w, h], i) => {
+        const k = Math.min(cw / w, ch / h), c = i % cols, r = Math.floor(i / cols);
+        return { x: gx + c * (cw + gap) + (cw - w * k) / 2, y: gy + r * (ch + gap) + (ch - h * k) / 2, w: w * k, h: h * k };
+      }),
+    });
+  }
+  return pages;
+}
+
+async function openScanner(paths = null) {
+  commitEditing();
+  const photos = await pickScanPhotos(paths);
+  if (!photos.length) return;
+  toast(tr("Mendeteksi kertas…"), false, 2000);
+  await new Promise((r) => setTimeout(r, 30)); // let the toast show before the work
+  const items = photos.map((p) => newScanItem(p.canvas, p.name));
+  const res = await scannerDialog({ hasDoc: !!S.pdf, pickPhotos: () => pickScanPhotos() }, items);
+  if (!res) return;
+  const toNew = res.target === "new" || !S.pdf;
+  if (toNew && S.pdf && !(await confirmDiscard())) return;
+  toast(tr("Membuat hasil scan…"), false, 60000);
+  await new Promise((r) => setTimeout(r, 30));
+  try {
+    // the finished scans: JPEG (B/W as PNG, which keeps it sharp and small)
+    const scans = [];
+    for (const it of res.items) {
+      const c = renderScan(it.canvas, { corners: it.corners, rot: it.rot, mode: res.mode });
+      scans.push({
+        url: res.mode === "bw" ? c.toDataURL("image/png") : c.toDataURL("image/jpeg", 0.85),
+        size: [c.width, c.height],
+        photo: it.canvas.toDataURL("image/jpeg", 0.9),
+        meta: { corners: it.corners, rot: it.rot, mode: res.mode },
+      });
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    const pages = layoutScans(scans.map((s) => s.size), res.layout);
+    let entries;
+    if (toNew) {
+      const { PDFDocument } = await import("pdf-lib");
+      const doc = await PDFDocument.create();
+      doc.setProducer("PDFee");
+      for (const p of pages) doc.addPage(p.size);
+      const dir = photos[0].path ? dirname(photos[0].path) : "";
+      if (!(await loadPdf(await doc.save(), dir ? joinPath(dir, `${tr("scan")}.pdf`) : `${tr("scan")}.pdf`))) return;
+      S.isNew = true;
+      entries = S.pages.slice();
+    } else {
+      pushUndo();
+      const srcs = await appendToDocument(async (base) => { for (const p of pages) base.addPage(p.size); });
+      entries = srcs.map((src) => ({ id: newId("p"), src, rot: 0 }));
+      S.pages.push(...entries);
+    }
+    // each scan is a picture on its page: it can still be moved, resized or turned
+    let n = 0;
+    pages.forEach((p, pi) => p.boxes.forEach((b) => {
+      const sc = scans[n++];
+      const img = newId("img"), photo = newId("img");
+      S.images[img] = sc.url;
+      S.images[photo] = sc.photo;
+      S.objects.push({ id: newId("o"), page: entries[pi].id, type: "image", img, x: b.x, y: b.y, w: b.w, h: b.h, scan: { photo, ...sc.meta } });
+    }));
+    buildPages();
+    setDirty(true);
+    pageEl(entries[0].id)?.scrollIntoView({ behavior: toNew ? "auto" : "smooth", block: "start" });
+    toast(tp(scans.length, "{n} hasil scan ditambahkan. Jangan lupa Simpan PDF."), false, 4000);
+  } catch (e) {
+    console.error(e);
+    toast(tr("Gagal membuat hasil scan: {e}", { e: tErr(e) }), true, 6000);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Paste from other apps (Ctrl+V): copied text → a text box, a copied picture or picture files →
+// an image on the page. An object copied inside PDFee is pasted while nothing newer was copied.
+// ---------------------------------------------------------------------------
+let pointerAt = null; // last mouse position (client px): pasting goes under the mouse
+document.addEventListener("pointermove", (e) => (pointerAt = { x: e.clientX, y: e.clientY }), { passive: true });
+
+async function readClipboard() {
+  const b = new Uint8Array(await invoke("read_clipboard"));
+  return { kind: ["none", "text", "image", "files"][b[0]] || "none", data: b.subarray(1), sig: `${b.length}-${fnv(b)}` };
+}
+
+/** A blank A4 document, for pasting when no PDF is open. */
+async function newBlankDoc() {
+  const { PDFDocument } = await import("pdf-lib");
+  const doc = await PDFDocument.create();
+  doc.setProducer("PDFee");
+  doc.addPage(A4);
+  const dir = await saveDir().catch(() => "");
+  const name = `${tr("dokumen")}.pdf`;
+  if (!(await loadPdf(await doc.save(), dir ? joinPath(dir, name) : name))) return false;
+  S.isNew = true;
+  setDirty(true);
+  return true;
+}
+
+/** Where pasted things go: under the mouse if it is over a page, else the middle of what is visible. */
+function pasteSpot() {
+  const over = pointerAt && document.elementFromPoint(pointerAt.x, pointerAt.y)?.closest(".page[data-id]");
+  if (over) {
+    const r = over.getBoundingClientRect();
+    return { pageId: over.dataset.id, x: (pointerAt.x - r.left) / S.zoom, y: (pointerAt.y - r.top) / S.zoom, centered: false };
+  }
+  const page = pageEl(S.currentPage) || $(".page[data-id]");
+  const r = page.getBoundingClientRect(), v = $("#viewer").getBoundingClientRect();
+  const mid = (Math.max(r.top, v.top) + Math.min(r.bottom, v.bottom)) / 2;
+  return { pageId: page.dataset.id, x: r.width / 2 / S.zoom, y: Math.max(0, mid - r.top) / S.zoom, centered: true };
+}
+
+/** Keep an object inside its page. */
+function keepOnPage(o) {
+  const vp = viewportOf(entryOf(o.page));
+  o.x = Math.max(0, Math.min(vp.width - o.w, o.x));
+  o.y = Math.max(0, Math.min(vp.height - o.h, o.y));
+}
+
+/** Break lines longer than `maxW` (points) at spaces, like a word processor would. */
+function wrapLines(str, st, maxW) {
+  const g = (wrapLines.g ??= document.createElement("canvas").getContext("2d"));
+  g.font = `${st.italic ? "italic " : ""}${st.bold ? "bold " : ""}${st.size}px ${fontOf(st).css}`;
+  return str.split("\n").map((line) => {
+    if (g.measureText(line).width <= maxW) return line;
+    const out = [];
+    let cur = "";
+    for (const w of line.split(/(\s+)/)) {
+      if (cur.trim() && w.trim() && g.measureText(cur + w).width > maxW) { out.push(cur.trimEnd()); cur = w; } else cur += w;
+    }
+    if (cur) out.push(cur.trimEnd());
+    return out.join("\n");
+  }).join("\n");
+}
+
+function pasteText(raw) {
+  let str = raw.replace(/\r\n?/g, "\n").replace(/\t/g, "    ").replace(/[ \u00a0]+$/gm, "").replace(/^\n+|\n+$/g, "").slice(0, 5000);
+  if (!str.trim()) return;
+  const spot = pasteSpot();
+  const st = S.style;
+  str = wrapLines(str, st, viewportOf(entryOf(spot.pageId)).width * 0.8);
+  pushUndo();
+  const o = {
+    id: newId("o"), page: spot.pageId, type: "text", x: spot.x, y: spot.y,
+    str, size: st.size, font: st.font, bold: st.bold, italic: st.italic, color: st.color, align: st.align || "left", w: 0, h: 0,
+  };
+  S.objects.push(o);
+  renderObjects(o.page); // measures the box
+  if (spot.centered) { o.x -= o.w / 2; o.y -= o.h / 2; }
+  keepOnPage(o);
+  renderObjects(o.page);
+  select(o.id);
+}
+
+/** A picture as a data URL: PNG (sharp screenshots, transparency) or, for big photos, JPEG. */
+function pictureUrl(c, keepPng) {
+  if (!keepPng && c.width * c.height > 1.5e6) return c.toDataURL("image/jpeg", 0.9);
+  if (!keepPng) {
+    const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+    let opaque = true;
+    for (let i = 3; i < d.length; i += 4 * 7) if (d[i] < 255) { opaque = false; break; }
+    if (opaque && c.width * c.height > 4e5) return c.toDataURL("image/jpeg", 0.9);
+  }
+  return c.toDataURL("image/png");
+}
+
+/** Put pictures (canvases) on the page, each at its natural size (96 dpi) but at most ~60% of the page. */
+function pastePictures(list) {
+  if (!list.length) return;
+  const spot = pasteSpot();
+  const vp = viewportOf(entryOf(spot.pageId));
+  pushUndo();
+  let last = null;
+  list.forEach(({ canvas, png }, i) => {
+    const k = Math.min(0.75, (vp.width * 0.6) / canvas.width, (vp.height * 0.6) / canvas.height);
+    const w = canvas.width * k, h = canvas.height * k;
+    const img = newId("img");
+    S.images[img] = pictureUrl(canvas, png);
+    const off = i * 16; // several at once: fanned out a little
+    last = { id: newId("o"), page: spot.pageId, type: "image", img, w, h,
+      x: (spot.centered ? spot.x - w / 2 : spot.x) + off, y: (spot.centered ? spot.y - h / 2 : spot.y) + off };
+    keepOnPage(last);
+    S.objects.push(last);
+  });
+  renderObjects(spot.pageId);
+  select(last.id);
+}
+
+async function pasteFromClipboard() {
+  commitEditing();
+  let clip = { kind: "none" };
+  try { clip = await readClipboard(); } catch (e) { console.error(e); }
+  // an object copied in PDFee, and nothing copied elsewhere since
+  if (S.clipboard && S.pdf && (clip.kind === "none" || clip.sig === S.clipboardSig)) {
+    const target = entryOf(S.clipboard.page) ? S.clipboard : { ...S.clipboard, page: S.pages[0].id };
+    return duplicate(target, 16, 16);
+  }
+  if (clip.kind === "none") return;
+  let pictures = [];
+  if (clip.kind === "files") {
+    const paths = new TextDecoder().decode(clip.data).split("\n").filter(Boolean);
+    const imgs = paths.filter((p) => IMAGE_RE.test(p));
+    if (!imgs.length) return toast(tr("Hanya teks dan gambar yang bisa ditempel."), true);
+    for (const p of imgs) {
+      try { pictures.push({ canvas: await photoCanvas(p), png: /\.png$/i.test(p) }); } catch { /* unreadable file: skipped */ }
+    }
+    if (!pictures.length) return toast(tr("Hanya teks dan gambar yang bisa ditempel."), true);
+  } else if (clip.kind === "image") {
+    const url = URL.createObjectURL(new Blob([clip.data], { type: "image/png" }));
+    try {
+      const img = new Image();
+      img.src = url;
+      await img.decode();
+      const c = document.createElement("canvas");
+      c.width = img.naturalWidth; c.height = img.naturalHeight;
+      c.getContext("2d").drawImage(img, 0, 0);
+      pictures = [{ canvas: c, png: false }];
+    } catch {
+      return toast(tr("Gambar di clipboard tidak bisa dibaca."), true);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+  if (!S.pdf && !(await newBlankDoc())) return;
+  if (clip.kind === "text") pasteText(new TextDecoder().decode(clip.data));
+  else pastePictures(pictures);
+}
+
 const IMAGE_RE = /\.(jpe?g|png)$/i;
 
 async function imagesToPdf(paths = null) {
@@ -3291,7 +3579,7 @@ $("#tools-menu").addEventListener("click", (e) => {
   const b = e.target.closest("[data-tool-act]");
   if (!b || b.disabled) return;
   $("#tools-menu").classList.add("hidden");
-  ({ search: openSearch, compress: openCompress, watermark: editWatermark, numbers: editPageNumbers, split: splitPdf, images: () => imagesToPdf(), pasfoto: openPasFoto, about: () => aboutDialog(__APP_VERSION__, { checkUpdate, openDownload }) })[b.dataset.toolAct]();
+  ({ search: openSearch, compress: openCompress, watermark: editWatermark, numbers: editPageNumbers, split: splitPdf, images: () => imagesToPdf(), scan: () => openScanner(), pasfoto: openPasFoto, about: () => aboutDialog(__APP_VERSION__, { checkUpdate, openDownload }) })[b.dataset.toolAct]();
 });
 // "Simpan PDF" split button: the main part saves the PDF, the arrow opens the other ways.
 $("#btn-save-more").addEventListener("click", (e) => {
@@ -3575,6 +3863,7 @@ $("#sel-bar").addEventListener("click", (e) => {
 });
 $("#btn-open").addEventListener("click", pickFile);
 $("#btn-open-empty").addEventListener("click", pickFile);
+$("#btn-scan-empty").addEventListener("click", () => openScanner());
 $("#btn-save").addEventListener("click", savePdf);
 $("#btn-undo").addEventListener("click", undo);
 $("#btn-redo").addEventListener("click", redo);
@@ -3611,6 +3900,7 @@ window.addEventListener("keydown", (e) => {
   if (mod && (k === "=" || k === "+")) { e.preventDefault(); return setZoom(S.zoom + 0.1); }
   if (mod && k === "-") { e.preventDefault(); return setZoom(S.zoom - 0.1); }
   if (mod && k === "0") { e.preventDefault(); return setZoom(fitZoom()); }
+  if (mod && k === "v" && !inField && !document.querySelector("dialog[open]")) { e.preventDefault(); return pasteFromClipboard(); }
   if (e.key === "Escape") {
     if ($("#sign-dialog").open) return;
     const openMenu = ["#save-menu", "#tools-menu"].map((m) => $(m)).find((m) => !m.classList.contains("hidden"));
@@ -3628,11 +3918,12 @@ window.addEventListener("keydown", (e) => {
   if (mod && k === "y") { e.preventDefault(); return redo(); }
   if (mod && k === "d" && o) { e.preventDefault(); return duplicate(o); }
   if (mod && k === "d" && S.sidebarActive && S.selPages.size) { e.preventDefault(); return bulkAction("dup"); }
-  if (mod && k === "c" && o) { S.clipboard = structuredClone(o); return toast(tr("Disalin")); }
-  if (mod && k === "v" && S.clipboard) {
-    e.preventDefault();
-    const target = entryOf(S.clipboard.page) ? S.clipboard : { ...S.clipboard, page: S.pages[0].id };
-    return duplicate(target, 16, 16);
+  if (mod && k === "c" && o) {
+    S.clipboard = structuredClone(o);
+    // what the system clipboard holds now: pasting gives this object until something else is copied
+    S.clipboardSig = null;
+    readClipboard().then((c) => (S.clipboardSig = c.sig)).catch(() => {});
+    return toast(tr("Disalin"));
   }
   if (e.key === "Delete" || e.key === "Backspace") {
     e.preventDefault();
@@ -3670,6 +3961,15 @@ function dropTarget(pos) {
 getCurrentWebview().onDragDropEvent(async (ev) => {
   const t = ev.payload.type;
   // "Buat pas foto" is open: a dropped photo goes to its upload area, nothing else happens
+  // "Scan dokumen" is open: dropped photos are added to it
+  const scWrap = document.querySelector("#tool-dialog[open] .sc-wrap");
+  if (scWrap) {
+    if (t !== "drop") return;
+    const imgs = ev.payload.paths.filter((p) => IMAGE_RE.test(p));
+    if (!imgs.length) return toast(tr("Hanya foto JPG/PNG yang bisa dipakai."), true);
+    scWrap.closest("form").dispatchEvent(new CustomEvent("sc-files", { detail: await pickScanPhotos(imgs) }));
+    return;
+  }
   const pfDrop = document.querySelector("#tool-dialog[open] .pf-drop");
   if (pfDrop) {
     pfDrop.classList.toggle("over", t === "enter" || t === "over");

@@ -324,6 +324,88 @@ pub fn copy_image(_app: &tauri::AppHandle, png: Vec<u8>) -> Result<(), String> {
     ctx.set_image(img).map_err(|e| e.to_string())
 }
 
+// ---------------------------------------------------------------------------
+// Read the clipboard (paste into PDFee)
+// ---------------------------------------------------------------------------
+/// What was copied, as [kind][data]: 0 nothing, 1 text (UTF-8), 2 picture (PNG),
+/// 3 files (paths, one per line). Copied files win, then text, then a picture: copying text in
+/// Word/LibreOffice also puts a picture of it on the clipboard, and that text is what was meant.
+/// A picture still wins over text that is only a link (browsers' "Copy image").
+fn clip_result(files: Vec<String>, text: Option<String>, image: impl FnOnce() -> Option<Vec<u8>>) -> Vec<u8> {
+    let mut out = Vec::new();
+    if !files.is_empty() {
+        out.push(3);
+        out.extend_from_slice(files.join("\n").as_bytes());
+        return out;
+    }
+    let text = text.filter(|t| !t.trim().is_empty());
+    let is_link = text.as_deref().is_some_and(|t| {
+        let t = t.trim();
+        !t.contains(char::is_whitespace) && (t.starts_with("http://") || t.starts_with("https://") || t.starts_with("data:"))
+    });
+    if let Some(t) = &text {
+        if !is_link {
+            out.push(1);
+            out.extend_from_slice(t.as_bytes());
+            return out;
+        }
+    }
+    if let Some(png) = image() {
+        out.push(2);
+        out.extend_from_slice(&png);
+        return out;
+    }
+    if let Some(t) = text {
+        out.push(1);
+        out.extend_from_slice(t.as_bytes());
+        return out;
+    }
+    vec![0]
+}
+
+/// Linux: GTK clipboard (Wayland and X11), on the main thread.
+#[cfg(target_os = "linux")]
+pub fn read_clipboard(app: &tauri::AppHandle) -> Result<Vec<u8>, String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.run_on_main_thread(move || {
+        let clip = gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD);
+        let files = clip
+            .wait_for_uris()
+            .iter()
+            .filter_map(|u| gtk::glib::filename_from_uri(u).ok())
+            .map(|(p, _)| p.to_string_lossy().to_string())
+            .collect();
+        let text = clip.wait_for_text().map(|t| t.to_string());
+        let out = clip_result(files, text, || {
+            clip.wait_for_image().and_then(|pb| pb.save_to_bufferv("png", &[]).ok())
+        });
+        let _ = tx.send(out);
+    })
+    .map_err(|e| e.to_string())?;
+    rx.recv().map_err(|e| e.to_string())
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+pub fn read_clipboard(_app: &tauri::AppHandle) -> Result<Vec<u8>, String> {
+    use clipboard_rs::common::RustImage;
+    use clipboard_rs::{Clipboard, ClipboardContext, ContentFormat};
+    let ctx = ClipboardContext::new().map_err(|e| e.to_string())?;
+    let files = if ctx.has(ContentFormat::Files) { ctx.get_files().unwrap_or_default() } else { Vec::new() };
+    let text = if ctx.has(ContentFormat::Text) { ctx.get_text().ok() } else { None };
+    Ok(clip_result(files, text, || {
+        if !ctx.has(ContentFormat::Image) {
+            return None;
+        }
+        let img = ctx.get_image().ok()?;
+        img.to_png().ok().map(|b| b.get_bytes().to_vec())
+    }))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+pub fn read_clipboard(_app: &tauri::AppHandle) -> Result<Vec<u8>, String> {
+    Ok(vec![0])
+}
+
 #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
 pub fn copy_files(_app: &tauri::AppHandle, _paths: Vec<PathBuf>) -> Result<(), String> {
     Err("tidak didukung".into())

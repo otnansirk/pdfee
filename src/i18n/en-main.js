@@ -323,4 +323,16 @@ export default {
   "tidak didukung": "not supported",
   "gambar tidak bisa dibaca": "the image can't be read",
   "clipboard tidak bisa dipakai": "the clipboard can't be used",
+  // Scan dokumen
+  "Scan dokumen": "Scan document",
+  "Foto dokumen dari HP jadi hasil scan yang rapi": "Turn phone photos of documents into clean scans",
+  "Mendeteksi kertas…": "Finding the paper…",
+  "Membuat hasil scan…": "Making the scans…",
+  "scan": "scan",
+  "{n} hasil scan ditambahkan. Jangan lupa Simpan PDF.": "{n} scans added. Don't forget to save the PDF.",
+  "{n} hasil scan ditambahkan. Jangan lupa Simpan PDF.#1": "1 scan added. Don't forget to save the PDF.",
+  "Gagal membuat hasil scan: {e}": "Couldn't make the scans: {e}",
+  // Paste
+  "Hanya teks dan gambar yang bisa ditempel.": "Only text and pictures can be pasted.",
+  "Gambar di clipboard tidak bisa dibaca.": "The picture on the clipboard couldn't be read.",
 };
