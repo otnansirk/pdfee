@@ -266,10 +266,16 @@ export function pasFotoDialog(env, initial = null, opts = {}) {
     let a = null, run = 0, look = opts.look || null, fromInitial = !!initial;
     const st = { angle: 0, cx: 0, cy: 0, outH: 1, bg: BG_COLORS[0], bright: 0, size: "3x4" };
 
+    // custom size: half-typed values ("", "0", "3.") keep the last good size, so the frame doesn't jump while typing
+    let lastCustom = [3.5, 4.5];
     const cm = () => {
       if (st.size !== "custom") return PAS_SIZES[st.size];
-      const v = (n) => Math.min(20, Math.max(1, Math.round((+form.elements[n].value || 0) * 10) / 10 || 1));
-      return [v("cw"), v("ch")];
+      const v = (n, i) => {
+        const x = Math.round(parseFloat(form.elements[n].value) * 10) / 10;
+        return x >= 1 && x <= 20 ? x : lastCustom[i];
+      };
+      lastCustom = [v("cw", 0), v("ch", 1)];
+      return lastCustom;
     };
     // the preview keeps the photo's proportions inside a 210 x 280 px box
     const fitStage = () => {
@@ -278,12 +284,21 @@ export function pasFotoDialog(env, initial = null, opts = {}) {
       stage.style.width = `${Math.round(w * k)}px`;
       stage.style.height = `${Math.round(h * k)}px`;
     };
-    const paint = () => {
+    // Drawing: at most once per frame, into the same canvas (resizing a canvas blanks it, which
+    // WebKitGTK can show for a moment), and the new picture is ready before the old one is replaced.
+    let queued = 0;
+    const draw = () => {
+      queued = 0;
       const dpr = window.devicePixelRatio || 1;
       const W = Math.round(stage.clientWidth * dpr), H = Math.round(stage.clientHeight * dpr);
-      cv.width = W; cv.height = H;
-      if (a) cv.getContext("2d").drawImage(renderPas(a, st, W, H), 0, 0);
+      if (!W || !H) return;
+      const pic = a ? renderPas(a, st, W, H) : null;
+      if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+      const g = cv.getContext("2d");
+      g.clearRect(0, 0, W, H);
+      if (pic) g.drawImage(pic, 0, 0);
     };
+    const paint = () => { if (!queued) queued = requestAnimationFrame(draw); };
     const setBusy = (text) => {
       stage.classList.toggle("busy", !!text);
       if (text) $(".pf-step").textContent = text;
@@ -393,7 +408,13 @@ export function pasFotoDialog(env, initial = null, opts = {}) {
     });
 
     // ---- options
-    const sizeChanged = () => { fitStage(); paint(); };
+    const sizeChanged = () => {
+      const was = stage.style.width + stage.style.height;
+      fitStage();
+      if (stage.style.width + stage.style.height === was) return;
+      if (queued) { cancelAnimationFrame(queued); queued = 0; }
+      draw();
+    };
     bindSeg(form, "size", (v) => {
       st.size = v;
       $(".pf-custom-size").classList.toggle("hidden", v !== "custom");
@@ -401,6 +422,11 @@ export function pasFotoDialog(env, initial = null, opts = {}) {
     });
     form.elements.cw.addEventListener("input", sizeChanged);
     form.elements.ch.addEventListener("input", sizeChanged);
+    // leaving a field with a bad value: show the size actually used
+    for (const n of ["cw", "ch"]) form.elements[n].addEventListener("change", () => {
+      const [w, h] = cm();
+      form.elements.cw.value = w; form.elements.ch.value = h;
+    });
     const pickBg = (v) => {
       st.bg = v;
       const special = v === "asli" || v === "none";

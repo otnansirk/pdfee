@@ -616,10 +616,13 @@ function buildPages({ thumbs = true } = {}) {
   // the last rendered picture of each page, shown (stretched) until the new render replaces it
   // copied while still on screen: a GPU canvas loses its pixels once it is taken out of the page
   const prev = new Map([...container.querySelectorAll(".page")].map((d) => [d.dataset.id, copyCanvas(d.querySelector("canvas.render"))]));
+  container.querySelectorAll(".page").forEach((d) => d._task?.cancel());
+  // free the old pictures now (copied above) instead of whenever they are collected
+  container.querySelectorAll("canvas.render").forEach((c) => { c.width = c.height = 0; });
   container.innerHTML = "";
   observer?.disconnect();
   observer = new IntersectionObserver(
-    (entries) => entries.forEach((en) => en.isIntersecting && renderCanvas(en.target)),
+    (entries) => entries.forEach((en) => en.isIntersecting && !zooming && renderCanvas(en.target)),
     { root: $("#viewer"), rootMargin: "800px 0px" },
   );
   S.pages.forEach((entry) => {
@@ -647,6 +650,43 @@ function buildPages({ thumbs = true } = {}) {
   else updateCurrentPage();
   refreshUi();
   if (SR.open) paintSearch();
+}
+
+/**
+ * Zoom: the pages already on screen are only resized — their current picture stretches along —
+ * and the sharp renders start once zooming pauses. Rebuilding every page on each step (copying
+ * and re-rendering all pictures) piled up big canvases when zooming fast, and WebKit shows a
+ * canvas white once its canvas memory runs out.
+ */
+let zoomTimer = 0, zooming = false;
+function zoomPages() {
+  renderGen++; // renders still running are for the old zoom
+  zooming = true;
+  for (const div of $("#pages").querySelectorAll(".page")) {
+    div._task?.cancel();
+    const entry = entryOf(div.dataset.id);
+    if (!entry) continue;
+    const vp = viewportOf(entry, S.zoom);
+    div.style.width = `${Math.floor(vp.width)}px`;
+    div.style.height = `${Math.floor(vp.height)}px`;
+    delete div.dataset.rendered;
+    renderObjects(entry.id);
+    renderTextBoxes(entry.id);
+    renderFormLayer(entry.id);
+    renderDecor(entry.id, true);
+  }
+  updateCurrentPage();
+  refreshUi();
+  if (SR.open) paintSearch();
+  clearTimeout(zoomTimer);
+  zoomTimer = setTimeout(() => {
+    zooming = false;
+    const v = $("#viewer").getBoundingClientRect();
+    for (const div of $("#pages").querySelectorAll(".page")) {
+      const r = div.getBoundingClientRect();
+      if (r.bottom > v.top - 800 && r.top < v.bottom + 800) renderCanvas(div);
+    }
+  }, 160);
 }
 
 /** A copy of a rendered picture (with its look/zoom tags), or null if it has none yet. */
@@ -679,16 +719,25 @@ async function renderCanvas(div, force = false) {
   canvas.className = "render";
   canvas.width = Math.floor(vp.width);
   canvas.height = Math.floor(vp.height);
+  div._task?.cancel(); // an older render of this page is out of date
+  const task = S.pdfPages[entry.src].render({ canvasContext: canvas.getContext("2d"), viewport: vp });
+  div._task = task;
   try {
-    await S.pdfPages[entry.src].render({ canvasContext: canvas.getContext("2d"), viewport: vp }).promise;
+    await task.promise;
   } catch (e) {
     if (e?.name !== "RenderingCancelledException") console.error(e);
+    if (div.dataset.rendered === key) delete div.dataset.rendered; // try again when needed
+    canvas.width = canvas.height = 0;
     return;
+  } finally {
+    if (div._task === task) div._task = null;
   }
-  if (gen !== renderGen || !div.isConnected) return;
+  if (gen !== renderGen || !div.isConnected) { canvas.width = canvas.height = 0; return; }
   canvas.dataset.look = pageLook(entry);
   canvas.dataset.zoom = String(S.zoom);
-  div.querySelector("canvas.render").replaceWith(canvas);
+  const old = div.querySelector("canvas.render");
+  old.replaceWith(canvas);
+  old.width = old.height = 0; // free it now
 }
 
 function buildThumbs() {
@@ -1275,7 +1324,7 @@ function makeObjEl(o) {
       el.innerHTML = o.rects.map((r) =>
         `<i style="left:${r.x * sx}px;top:${r.y * sy}px;width:${r.w * sx}px;height:${r.h * sy}px;background:${o.color}"></i>`).join("");
     }
-    if (o.type === "image") el.innerHTML = `<img src="${S.images[o.img]}" draggable="false" alt="" style="opacity:${o.opacity ?? 1}" />`;
+    if (o.type === "image") el.append(pictureEl(o));
     if (o.type === "ink") {
       const sw = o.width * z * Math.min(o.w / o.w0, o.h / o.h0);
       const lines = o.strokes
@@ -1306,11 +1355,35 @@ function measureText(o, el) {
   }
 }
 
+/**
+ * The <img> of an image object. A picture already on screen is moved into the new element
+ * instead of made again: a new <img> decodes its data URL first and shows nothing meanwhile,
+ * which made pictures blink on every zoom step and every resize move.
+ */
+const shownPictures = new Map(); // object id → <img>
+function pictureEl(o) {
+  let img = shownPictures.get(o.id);
+  if (!img || img.dataset.img !== o.img) {
+    img = document.createElement("img");
+    img.draggable = false;
+    img.alt = "";
+    // WebKit decodes big pictures again in the background when their size changes and shows
+    // nothing meanwhile; decode right away instead
+    img.decoding = "sync";
+    img.dataset.img = o.img;
+    img.src = S.images[o.img];
+    shownPictures.set(o.id, img);
+  }
+  img.style.opacity = o.opacity ?? 1;
+  return img;
+}
+
 function renderObjects(pageId) {
   const div = pageEl(pageId);
   if (!div) return;
   const overlay = div.querySelector(".overlay");
   overlay.querySelectorAll(".obj").forEach((el) => el.remove());
+  if (shownPictures.size > 64) for (const id of shownPictures.keys()) if (!objById(id)) shownPictures.delete(id);
   for (const o of S.objects.filter((o) => o.page === pageId)) {
     const el = makeObjEl(o);
     overlay.appendChild(el);
@@ -2284,7 +2357,7 @@ function setZoom(z, anchor) {
   const ax = anchor?.x ?? viewer.clientWidth / 2, ay = anchor?.y ?? viewer.clientHeight / 2;
   const cx = (viewer.scrollLeft + ax) / old, cy = (viewer.scrollTop + ay) / old;
   updateZoomUi();
-  buildPages({ thumbs: false }); // rebuilding the thumbnails here made the sidebar blink
+  zoomPages();
   viewer.scrollLeft = cx * S.zoom - ax;
   viewer.scrollTop = cy * S.zoom - ay;
 }
