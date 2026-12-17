@@ -106,12 +106,21 @@
       <section id="viewer">
         <div id="empty">
           <div class="drop-card">
-            <div class="drop-icon"><i data-icon="upload"></i></div>
             <h1>Edit PDF tanpa upload</h1>
-            <p>Seret file PDF atau gambar ke sini, atau</p>
-            <button id="btn-open-empty" class="primary big"><i data-icon="file"></i><span>Pilih File</span></button>
+            <p class="start-sub">Pilih cara memulai</p>
+            <div class="start-actions">
+              <button id="btn-open-empty" class="start-act main">
+                <span class="sa-ico"><i data-icon="file"></i></span>
+                <b>Buka PDF</b>
+                <span>PDF atau gambar, bisa juga diseret ke sini</span>
+              </button>
+              <button id="btn-scan-empty" class="start-act">
+                <span class="sa-ico"><i data-icon="scan"></i></span>
+                <b>Scan dokumen</b>
+                <span>Foto dokumen dari HP jadi hasil scan yang rapi</span>
+              </button>
+            </div>
             <p class="tip-multi">Pilih beberapa file sekaligus untuk menggabungkannya.</p>
-            <button id="btn-scan-empty" class="start-card"><i data-icon="scan"></i><div><b>Scan dokumen</b><span>Foto dokumen dari HP jadi hasil scan yang rapi</span></div></button>
             <div id="draft-list" class="draft-list hidden">
               <div class="dl-title">Lanjutkan pekerjaan</div>
               <div class="dl-items"></div>

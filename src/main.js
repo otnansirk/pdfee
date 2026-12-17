@@ -94,6 +94,9 @@ const newId = (p) => `${p}${uid++}`;
 let toastTimer;
 function toast(msg, isError = false, ms = 2800) {
   const t = $("#toast");
+  // an open dialog sits above everything else: the message goes inside it to be seen
+  const host = document.querySelector("dialog[open]") || document.body;
+  if (t.parentElement !== host) host.append(t);
   t.textContent = keys(msg);
   t.classList.toggle("error", isError);
   t.classList.add("show");
@@ -533,7 +536,7 @@ async function renderDraftList() {
   box.querySelector(".dl-items").innerHTML = drafts.map((m) => `
     <div class="dl-item" data-id="${m.id}" role="button" tabindex="0">
       ${ICONS.history}
-      <div class="dl-txt"><b></b><span>${m.pages} halaman · ${timeAgo(m.savedAt)}</span></div>
+      <div class="dl-txt"><b></b><span>${tp(m.pages, "{n} halaman")} · ${timeAgo(m.savedAt)}</span></div>
       <button class="icon-btn sm dl-del" data-del="${m.id}" data-tip="${tr("Hapus draft")}">${ICONS.x}</button>
     </div>`).join("");
   // file names go in as text, never as HTML
@@ -3290,6 +3293,109 @@ function layoutScans(sizes, layout) {
   return pages;
 }
 
+/**
+ * "Salin" / "Simpan" in the scanner: the scans as a PDF or as pictures, without opening them in
+ * the editor (action: copy-pdf, copy-image, save-pdf, save-image). Pictures follow the layout:
+ * one per photo, or the merged pages as pictures.
+ */
+async function exportScans(action, res) {
+  const [how, kind] = action.split("-");
+  toast(tr("Membuat hasil scan…"), false, 60000);
+  await new Promise((r) => setTimeout(r, 30));
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+  const bw = res.mode === "bw";
+  const base = tr("scan");
+  try {
+    const scans = [];
+    for (const it of res.items) {
+      scans.push(renderScan(it.canvas, { corners: it.corners, rot: it.rot, mode: res.mode }));
+      await tick();
+    }
+    const pages = layoutScans(scans.map((c) => [c.width, c.height]), res.layout);
+    if (kind === "pdf") {
+      const { PDFDocument } = await import("pdf-lib");
+      const doc = await PDFDocument.create();
+      doc.setProducer("PDFee");
+      let n = 0;
+      for (const p of pages) {
+        const page = doc.addPage(p.size);
+        for (const b of p.boxes) {
+          const c = scans[n++];
+          const img = bw ? await doc.embedPng(await canvasBytes(c, "image/png")) : await doc.embedJpg(await canvasBytes(c, "image/jpeg", 0.85));
+          page.drawImage(img, { x: b.x, y: p.size[1] - b.y - b.h, width: b.w, height: b.h });
+        }
+      }
+      const bytes = await doc.save();
+      const name = `${base}.pdf`;
+      if (how === "copy") {
+        const path = await invoke("share_prepare", bytes, { headers: { "x-name": encodeURIComponent(name) } });
+        await invoke("share_copy", { path });
+        return toast(tr("{name} disalin", { name }), false, 3000);
+      }
+      const dir = await saveDir();
+      const target = await saveDialog({ defaultPath: dir ? joinPath(dir, name) : name, filters: [{ name: "PDF", extensions: ["pdf"] }] });
+      if (!target) return toast("", false, 1);
+      const path = /\.pdf$/i.test(target) ? target : `${target}.pdf`;
+      await invoke("write_file", bytes, { headers: { "x-path": encodeURIComponent(path) } });
+      return toast(tr("Tersimpan: {name}", { name: path.split(/[\\/]/).pop() }), false, 4000);
+    }
+    // pictures: each scan, or each merged page drawn at 200 dpi
+    let pics = scans;
+    if (res.layout !== "page") {
+      const k = 200 / 72;
+      let n = 0;
+      pics = pages.map((p) => {
+        const c = document.createElement("canvas");
+        c.width = Math.round(p.size[0] * k);
+        c.height = Math.round(p.size[1] * k);
+        const g = c.getContext("2d");
+        g.fillStyle = "#fff";
+        g.fillRect(0, 0, c.width, c.height);
+        g.imageSmoothingQuality = "high";
+        for (const b of p.boxes) g.drawImage(scans[n++], b.x * k, b.y * k, b.w * k, b.h * k);
+        return c;
+      });
+    }
+    const ext = bw ? "png" : "jpg";
+    const fileBytes = (c) => (bw ? canvasBytes(c, "image/png") : canvasBytes(c, "image/jpeg", 0.9));
+    if (how === "copy") {
+      if (pics.length === 1) {
+        await invoke("copy_image", await canvasBytes(pics[0], "image/png"));
+        return toast(tr("Gambar disalin, siap ditempel"), false, 3000);
+      }
+      const paths = [];
+      for (let i = 0; i < pics.length; i++) {
+        const headers = { "x-name": encodeURIComponent(`${base}-${i + 1}`) };
+        if (paths.length) headers["x-dir"] = encodeURIComponent(dirname(paths[0]));
+        paths.push(await invoke("share_prepare_image", await fileBytes(pics[i]), { headers }));
+      }
+      await invoke("share_copy_files", { paths });
+      return toast(tp(paths.length, "{n} gambar disalin"), false, 3000);
+    }
+    if (pics.length === 1) {
+      const name = `${base}.${ext}`;
+      const dir = await saveDir();
+      const target = await saveDialog({
+        defaultPath: dir ? joinPath(dir, name) : name,
+        filters: [{ name: ext.toUpperCase(), extensions: ext === "jpg" ? ["jpg", "jpeg"] : ["png"] }],
+      });
+      if (!target) return toast("", false, 1);
+      const path = new RegExp(ext === "jpg" ? "\\.jpe?g$" : "\\.png$", "i").test(target) ? target : `${target}.${ext}`;
+      await invoke("write_image", await fileBytes(pics[0]), { headers: { "x-path": encodeURIComponent(path) } });
+      return toast(tr("Tersimpan: {name}", { name: path.split(/[\\/]/).pop() }), false, 4000);
+    }
+    // several: a new folder in the save folder holding 1.jpg, 2.jpg…
+    const where = await invoke("new_save_folder", { name: base });
+    for (let i = 0; i < pics.length; i++) {
+      await invoke("write_image", await fileBytes(pics[i]), { headers: { "x-path": encodeURIComponent(joinPath(where, `${i + 1}.${ext}`)) } });
+    }
+    toast(tr("{n} gambar {ext} di {dir}", { n: pics.length, ext: ext.toUpperCase(), dir: where.split(/[\\/]/).slice(-2).join("/") }), false, 5000);
+  } catch (e) {
+    console.error(e);
+    toast(how === "copy" ? tr("Tidak bisa menyalin file.") : saveErrorText(e), true, 6000);
+  }
+}
+
 async function openScanner(paths = null) {
   commitEditing();
   const photos = await pickScanPhotos(paths);
@@ -3297,7 +3403,8 @@ async function openScanner(paths = null) {
   toast(tr("Mendeteksi kertas…"), false, 2000);
   await new Promise((r) => setTimeout(r, 30)); // let the toast show before the work
   const items = photos.map((p) => newScanItem(p.canvas, p.name));
-  const res = await scannerDialog({ hasDoc: !!S.pdf, pickPhotos: () => pickScanPhotos() }, items);
+  const res = await scannerDialog({ hasDoc: !!S.pdf, pickPhotos: () => pickScanPhotos(), exportScans }, items);
+  $("#toast").parentElement !== document.body && document.body.append($("#toast"));
   if (!res) return;
   const toNew = res.target === "new" || !S.pdf;
   if (toNew && S.pdf && !(await confirmDiscard())) return;

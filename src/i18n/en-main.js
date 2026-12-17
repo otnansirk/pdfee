@@ -344,4 +344,11 @@ export default {
   "Gambar di halaman": "Picture on the page",
   "Bagikan halaman ini": "Share this page",
   "Halaman ini sebagai file PDF": "This page as a PDF file",
+  // Start screen
+  "Pilih cara memulai": "Choose how to start",
+  "Buka PDF": "Open PDF",
+  "PDF atau gambar, bisa juga diseret ke sini": "A PDF or image, or drag it here",
+  "{n} halaman": "{n} pages",
+  "{n} halaman#1": "{n} page",
+  "Gambar disalin, siap ditempel": "Image copied, ready to paste",
 };

@@ -19,6 +19,8 @@ export function newScanItem(canvas, name = "", preset = null) {
 /**
  * env: { hasDoc, pickPhotos() → Promise<{canvas, name}[]> } · items: from newScanItem().
  * With env.edit (one picture already on a page, env.mode its last look): no photo list, no layout.
+ * env.exportScans(action, { items, mode, layout }): "Salin"/"Simpan" straight from the dialog
+ * (action: copy-pdf, copy-image, save-pdf, save-image); the dialog stays open.
  * Resolves to null or { items, mode, layout: "page" | "merge", target: "new" | "append" }.
  */
 export function scannerDialog(env, items) {
@@ -58,7 +60,14 @@ export function scannerDialog(env, items) {
       </div>
     </div>`;
   const okLabel = () => (edit ? t("Terapkan") : st.target === "append" ? t("Tambahkan ke PDF") : t("Buat PDF"));
-  return modal({ icon: "scan", title: t("Scan dokumen"), sub: edit ? "" : tp(items.length, "{n} foto"), body, okLabel: okLabel(), wide: true }, (form) => {
+  const quick = !edit && env.exportScans;
+  const foot = quick ? `
+    <div class="sc-quick">
+      <button type="button" class="ghost" data-quick="copy">${ICONS.copy}<span>${t("Salin")}</span>${ICON.down}</button>
+      <button type="button" class="ghost" data-quick="save">${ICONS.save}<span>${t("Simpan")}</span>${ICON.down}</button>
+      <div class="menu sc-qmenu hidden"></div>
+    </div>` : "";
+  return modal({ icon: "scan", title: t("Scan dokumen"), sub: edit ? "" : tp(items.length, "{n} foto"), body, okLabel: okLabel(), wide: true, foot }, (form) => {
     const $ = (s) => form.querySelector(s);
     const stage = $(".sc-stage"), photo = $(".sc-photo"), result = $(".sc-result");
     const handles = [...form.querySelectorAll(".sc-h")];
@@ -247,6 +256,40 @@ export function scannerDialog(env, items) {
     if (!edit) bindSeg(form, "layout", (v) => (st.layout = v));
     if (env.hasDoc && !edit) bindSeg(form, "target", (v) => { st.target = v; setOk(); });
 
+    // ---- "Salin" / "Simpan" without making a PDF in the editor first
+    if (quick) {
+      const box = $(".sc-quick"), menu = $(".sc-qmenu");
+      const imgCount = () => (st.layout === "page" ? items.length : Math.ceil(items.length / Math.ceil(items.length / 8)));
+      const opt = (act, icon, title, sub) => `<button type="button" data-act-q="${act}"><i class="ico">${icon}</i><div><b>${title}</b><span>${sub}</span></div></button>`;
+      const menus = {
+        copy: () => opt("copy-pdf", ICONS.file, t("Salin sebagai PDF"), t("Semua hasil scan dalam satu file PDF"))
+          + opt("copy-image", ICONS.image, t("Salin sebagai gambar"), imgCount() > 1 ? t("{n} file gambar", { n: imgCount() }) : t("1 gambar, siap ditempel")),
+        save: () => opt("save-pdf", ICONS.file, t("Simpan sebagai PDF…"), t("Semua hasil scan dalam satu file PDF"))
+          + opt("save-image", ICONS.image, t("Simpan sebagai gambar…"), imgCount() > 1 ? t("{n} file gambar", { n: imgCount() }) : t("1 file gambar")),
+      };
+      box.addEventListener("click", async (e) => {
+        const q = e.target.closest("[data-quick]");
+        if (q) {
+          const open = !menu.classList.contains("hidden") && menu.dataset.for === q.dataset.quick;
+          menu.classList.toggle("hidden", open);
+          if (!open) {
+            menu.dataset.for = q.dataset.quick;
+            menu.innerHTML = menus[q.dataset.quick]();
+            menu.style.left = `${q.offsetLeft}px`;
+          }
+          return;
+        }
+        const a = e.target.closest("[data-act-q]");
+        if (!a || !items.length) return;
+        menu.classList.add("hidden");
+        const btns = [...form.querySelectorAll("[data-quick], [data-act='ok']")];
+        btns.forEach((b) => (b.disabled = true));
+        try { await env.exportScans(a.dataset.actQ, { items, mode: st.mode, layout: st.layout }); }
+        finally { btns.forEach((b) => (b.disabled = false)); }
+      });
+      form.addEventListener("pointerdown", (e) => { if (!e.target.closest(".sc-quick")) menu.classList.add("hidden"); });
+    }
+
     const ro = new ResizeObserver(() => paintPhoto());
     ro.observe(stage);
     form.closest("dialog").addEventListener("close", () => ro.disconnect(), { once: true });
@@ -266,6 +309,7 @@ const ICON = {
   rotr: ICONS.rotr,
   left: svg('<path d="m15 18-6-6 6-6"/>'),
   right: svg('<path d="m9 18 6-6-6-6"/>'),
+  down: svg('<path d="m6 9 6 6 6-6"/>'),
   x: ICONS.x,
   plus: ICONS.plus,
 };

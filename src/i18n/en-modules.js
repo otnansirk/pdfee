@@ -238,4 +238,14 @@ export default {
   "Geser ke kanan": "Move right",
   "Hapus foto": "Remove photo",
   "Tambah foto": "Add photo",
+  // Scanner: copy / save straight away
+  "Simpan": "Save",
+  "Salin sebagai PDF": "Copy as PDF",
+  "Salin sebagai gambar": "Copy as image",
+  "Simpan sebagai PDF…": "Save as PDF…",
+  "Simpan sebagai gambar…": "Save as image…",
+  "1 file gambar": "1 image file",
+  "{n} file gambar": "{n} image files",
+  "1 gambar, siap ditempel": "1 image, ready to paste",
+  "Semua hasil scan dalam satu file PDF": "All scans in one PDF file",
 };
