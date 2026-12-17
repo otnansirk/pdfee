@@ -2002,7 +2002,7 @@ function placePending(pageId, px, py, keepGoing = false) {
   const o = p.make
     ? { id: newId("o"), page: pageId, ...p.make(px - width / 2, py - height / 2) }
     : { id: newId("o"), page: pageId, type: "image", img: p.img, x: px - width / 2, y: py - height / 2, w: width, h: height,
-        ...(p.opacity != null && p.opacity < 1 ? { opacity: p.opacity } : {}), ...(p.photo ? { photo: true } : {}) };
+        ...(p.opacity != null && p.opacity < 1 ? { opacity: p.opacity } : {}), ...(p.photo ? { photo: true } : {}), ...(p.pasfoto ? { pasfoto: p.pasfoto } : {}) };
   S.objects.push(o);
   renderObjects(pageId);
   if (keepGoing) return;
@@ -3059,7 +3059,11 @@ async function openPasFoto() {
     } else if (res.action === "insert") {
       // real size on the page: cm -> PDF points
       const width = (res.cm[0] / 2.54) * 72;
-      startPlacement(res.canvas.toDataURL(res.transparent ? "image/png" : "image/jpeg", 0.95), res.canvas.width, res.canvas.height, { width, label: tr("pas foto {size}", { size: label }), photo: true });
+      // keep the original photo and the framing, to make the pas foto again later without losing anything
+      const src = res.source || initial;
+      const photo = newId("img");
+      S.images[photo] = src.toDataURL("image/jpeg", 0.9);
+      startPlacement(res.canvas.toDataURL(res.transparent ? "image/png" : "image/jpeg", 0.95), res.canvas.width, res.canvas.height, { width, label: tr("pas foto {size}", { size: label }), photo: true, pasfoto: { photo, look: res.look } });
       toast(tr("Klik di halaman untuk menempatkan pas foto {size}.", { size: label }), false, 4000);
     }
   } catch (e) {

@@ -229,8 +229,9 @@ export function pasFotoDialog(env, initial = null, opts = {}) {
           ${hasPages ? `<div class="pf-pages ${initial ? "hidden" : ""}" data-panel="page"></div>` : ""}
           <button type="button" class="pf-drop ${hasPages && !initial ? "hidden" : ""}" data-panel="file" data-pick>
             <i class="ico">${ICON_UPLOAD}</i>
-            <b class="pf-file">${initial ? esc(initial.fileName || t("Foto dari file")) : t("Pilih foto atau seret ke sini")}</b>
-            <span class="pf-sub">${initial ? t("Klik untuk ganti foto") : t("JPG atau PNG")}</span>
+            <b class="pf-file">${t("Pilih foto atau seret ke sini")}</b>
+            <span class="pf-sub">${t("JPG atau PNG")}</span>
+            <span class="pf-change"><i class="ico">${ICON_UPLOAD}</i>${t("Ganti foto")}</span>
           </button>
         </div>
         <div class="fld-l">${t("Ukuran (cm)")}
@@ -360,17 +361,30 @@ export function pasFotoDialog(env, initial = null, opts = {}) {
         grid.querySelector(".pf-page.on")?.scrollIntoView({ block: "nearest" });
       });
     }
+    const drop = $(".pf-drop");
+    // once there is a photo, the source area shows it; hovering offers to change it
+    const showSource = (c) => {
+      const k = Math.min(1, 480 / Math.max(c.width, c.height));
+      const th = document.createElement("canvas");
+      th.width = Math.max(1, Math.round(c.width * k));
+      th.height = Math.max(1, Math.round(c.height * k));
+      th.getContext("2d").drawImage(c, 0, 0, th.width, th.height);
+      th.className = "pf-src";
+      drop.querySelector(".pf-src")?.remove();
+      drop.prepend(th);
+      drop.classList.add("has");
+      drop.title = c.fileName || "";
+    };
+    if (initial) showSource(initial);
     const fromFile = (path) => load(async () => {
       const c = await env.pickFile(path);
       if (c) {
         fromInitial = false;
-        $(".pf-file").textContent = c.fileName || t("Foto dari file");
-        $(".pf-sub").textContent = t("Klik untuk ganti foto");
+        showSource(c);
         form.querySelectorAll(".pf-page.on").forEach((x) => x.classList.remove("on"));
       }
       return c;
     });
-    const drop = $(".pf-drop");
     drop.onclick = () => fromFile();
     // files dropped on the window while this dialog is open (see onDragDropEvent in main.js)
     drop.addEventListener("pf-file", (e) => {
