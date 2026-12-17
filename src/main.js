@@ -632,7 +632,18 @@ function buildPages({ thumbs = true } = {}) {
     div.dataset.id = entry.id;
     div.style.width = `${Math.floor(vp.width)}px`;
     div.style.height = `${Math.floor(vp.height)}px`;
-    div.innerHTML = `<canvas class="render"></canvas><div class="overlay tool-${S.tool}"></div>`;
+    const idx = S.pages.indexOf(entry);
+    div.innerHTML = `<canvas class="render"></canvas><div class="overlay tool-${S.tool}"></div>
+      <div class="pbar"><div class="pbar-in">${pageButtons(idx, true)}</div></div>`;
+    div.addEventListener("pointerenter", () => placePageBar(div));
+    div.addEventListener("pointermove", () => {
+      if (div._barQueued) return;
+      div._barQueued = requestAnimationFrame(() => { div._barQueued = 0; placePageBar(div); });
+    });
+    div.querySelector(".pbar").addEventListener("click", (e) => {
+      const a = e.target.closest("button")?.dataset.a;
+      if (a) pageActionHere(entry.id, a, e.target.closest("button"));
+    });
     const old = prev.get(entry.id);
     if (old?.dataset.look && old.dataset.look === pageLook(entry)) {
       div.querySelector("canvas.render").replaceWith(old);
@@ -740,6 +751,83 @@ async function renderCanvas(div, force = false) {
   old.width = old.height = 0; // free it now
 }
 
+/** The page actions (sidebar thumbnails, the bar above each page, the right-click menu). */
+const PAGE_ACTIONS = [
+  ["rotl", "Putar kiri", "rotl"], ["rotr", "Putar kanan", "rotr"],
+  ["up", "Pindah ke atas", "up"], ["down", "Pindah ke bawah", "down"],
+  ["dup", "Duplikat halaman", "copy"], ["del", "Hapus halaman", "trash"],
+];
+const pageActionOff = (a, idx) => (a === "up" && idx === 0) || (a === "down" && idx === S.pages.length - 1);
+const pageButtons = (idx, share = false) => PAGE_ACTIONS.map(([a, label, icon]) =>
+  `${a === "del" && share ? `<button data-a="share" data-tip="${tr("Bagikan halaman ini")}">${ICONS.share}</button>` : ""}<button data-a="${a}" data-tip="${tr(label)}" ${a === "del" ? 'class="danger"' : ""} ${pageActionOff(a, idx) ? "disabled" : ""}>${ICONS[icon]}</button>`).join("");
+
+/** The two ways to share one page (as in the sidebar selection bar). */
+const pageShareItems = () => `
+  <button data-share="pdf"><i class="ico">${ICONS.copy}</i><div><b>${tr("Salin sebagai PDF")}</b><span>${tr("Halaman ini sebagai file PDF")}</span></div></button>
+  <button data-share="image"><i class="ico">${ICONS.image}</i><div><b>${tr("Salin sebagai gambar")}</b><span>${tr("1 gambar, siap ditempel")}</span></div></button>`;
+
+/**
+ * The bar beside a page: at the right of its visible top (it follows while scrolling a tall page);
+ * inside the page's corner when there is no room beside it (zoomed in).
+ */
+function placePageBar(div) {
+  const bar = div.querySelector(".pbar");
+  if (!bar) return;
+  const v = $("#viewer").getBoundingClientRect(), r = div.getBoundingClientRect();
+  const inside = r.right + bar.offsetWidth > v.right - 16;
+  bar.classList.toggle("inside", inside);
+  const pad = inside ? 10 : 0;
+  bar.style.top = `${Math.max(pad, Math.min(v.top - r.top + 12, r.height - bar.offsetHeight - pad))}px`;
+}
+
+/** A page action from the main view: a moved page stays where it was on screen (the view follows it). */
+async function pageActionHere(id, a, btn) {
+  if (a === "share") return openPageShare(id, btn);
+  const before = pageEl(id)?.getBoundingClientRect().top;
+  await pageAction(id, a);
+  if ((a === "up" || a === "down") && before != null) {
+    const after = pageEl(id)?.getBoundingClientRect().top;
+    if (after != null) $("#viewer").scrollTop += after - before;
+  }
+}
+
+// ---- Right-click on a page: the same actions as a menu (and sharing)
+function floatMenu(id, html, place) {
+  closePageMenu();
+  const menu = document.createElement("div");
+  menu.className = "menu page-menu";
+  menu.innerHTML = html;
+  document.body.append(menu);
+  const r = menu.getBoundingClientRect();
+  const [x, y] = place(r);
+  // inside the window
+  menu.style.left = `${Math.max(8, Math.min(x, innerWidth - r.width - 8))}px`;
+  menu.style.top = `${Math.max(8, Math.min(y, innerHeight - r.height - 8))}px`;
+  menu.addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    closePageMenu();
+    if (b.dataset.share) shareSelected(b.dataset.share, [id]);
+    else if (b.dataset.a) pageActionHere(id, b.dataset.a);
+  });
+}
+function openPageMenu(id, x, y) {
+  const idx = S.pages.findIndex((p) => p.id === id);
+  const html = PAGE_ACTIONS.map(([a, label, icon]) =>
+    `<button data-a="${a}" ${a === "del" ? 'class="danger"' : ""} ${pageActionOff(a, idx) ? "disabled" : ""}><i class="ico">${ICONS[icon]}</i><b>${tr(label)}</b></button>`).join("");
+  floatMenu(id, html.replace('<button data-a="del"', `<div class="menu-sep"></div>${pageShareItems()}<div class="menu-sep"></div><button data-a="del"`), () => [x, y]);
+}
+/** Share button beside a page: its menu opens to the left of the button. */
+function openPageShare(id, btn) {
+  const b = btn.getBoundingClientRect();
+  floatMenu(id, pageShareItems(), (r) => [b.left - r.width - 8, b.top - 6]);
+}
+const closePageMenu = () => document.querySelector(".page-menu")?.remove();
+document.addEventListener("pointerdown", (e) => { if (!e.target.closest(".page-menu")) closePageMenu(); }, true);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePageMenu(); }, true);
+window.addEventListener("blur", closePageMenu);
+window.addEventListener("resize", closePageMenu);
+
 function buildThumbs() {
   const wrap = $("#thumbs");
   const prev = new Map([...wrap.querySelectorAll(".thumb")].map((t) => [t.dataset.id, copyCanvas(t.querySelector(".frame canvas"))]));
@@ -752,14 +840,7 @@ function buildThumbs() {
     t.innerHTML = `
       <div class="frame"><canvas></canvas></div>
       <div class="num">${idx + 1}</div>
-      <div class="tactions">
-        <button data-a="rotl" data-tip="${tr("Putar kiri")}">${ICONS.rotl}</button>
-        <button data-a="rotr" data-tip="${tr("Putar kanan")}">${ICONS.rotr}</button>
-        <button data-a="up" data-tip="${tr("Pindah ke atas")}" ${idx === 0 ? "disabled" : ""}>${ICONS.up}</button>
-        <button data-a="down" data-tip="${tr("Pindah ke bawah")}" ${idx === S.pages.length - 1 ? "disabled" : ""}>${ICONS.down}</button>
-        <button data-a="dup" data-tip="${tr("Duplikat halaman")}">${ICONS.copy}</button>
-        <button data-a="del" data-tip="${tr("Hapus halaman")}" class="danger">${ICONS.trash}</button>
-      </div>`;
+      <div class="tactions">${pageButtons(idx)}</div>`;
     t.classList.toggle("selected", S.selPages.has(entry.id));
     t.addEventListener("click", (e) => {
       const a = e.target.closest("button")?.dataset.a;
@@ -2575,13 +2656,12 @@ function renderSelShareMenu() {
     <button data-selshare="image"><i class="ico">${ICONS.image}</i><div><b>${tr("Salin sebagai gambar")}</b><span>${n > 1 ? tr("{n} file gambar", { n }) : tr("1 gambar, siap ditempel")}</span></div></button>`;
 }
 
-async function shareSelected(kind) {
+async function shareSelected(kind, ids = selectedPageIds()) {
   $("#sel-share-menu").classList.add("hidden");
-  const ids = selectedPageIds();
   if (!ids.length) return;
   commitEditing();
   await removalQueue;
-  const nums = S.pages.map((p, i) => (S.selPages.has(p.id) ? i + 1 : 0)).filter(Boolean);
+  const nums = S.pages.map((p, i) => (ids.includes(p.id) ? i + 1 : 0)).filter(Boolean);
   let out;
   try {
     toast(tr("Menyiapkan…"), false, 20000);
@@ -4172,7 +4252,20 @@ getCurrentWindow().onCloseRequested(async (ev) => {
   if (!(await confirmDiscard())) ev.preventDefault();
 });
 
-window.addEventListener("contextmenu", (e) => { if (!e.target.isContentEditable) e.preventDefault(); });
+window.addEventListener("contextmenu", (e) => {
+  if (e.target.isContentEditable) return; // the text menu (copy, paste…) while typing
+  e.preventDefault();
+  const page = e.target.closest("#pages .page");
+  if (page && !e.target.closest("input, textarea, select") && !document.querySelector("dialog[open]")) openPageMenu(page.dataset.id, e.clientX, e.clientY);
+});
+$("#viewer").addEventListener("scroll", () => {
+  const hovered = document.querySelector("#pages .page:hover");
+  if (hovered) placePageBar(hovered);
+}, { passive: true });
+// while drawing or dragging on a page, the bar beside it stays out of the way
+document.addEventListener("pointerdown", (e) => { if (e.button === 0 && e.target.closest("#pages .overlay")) document.body.classList.add("pointing"); }, true);
+window.addEventListener("pointerup", () => document.body.classList.remove("pointing"), true);
+window.addEventListener("pointercancel", () => document.body.classList.remove("pointing"), true);
 window.addEventListener("dragover", (e) => e.preventDefault());
 window.addEventListener("drop", (e) => e.preventDefault());
 

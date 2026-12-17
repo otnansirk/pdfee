@@ -342,4 +342,6 @@ export default {
   "Pas foto": "ID photo",
   "Gambar tidak bisa dibuka.": "The picture couldn't be opened.",
   "Gambar di halaman": "Picture on the page",
+  "Bagikan halaman ini": "Share this page",
+  "Halaman ini sebagai file PDF": "This page as a PDF file",
 };
