@@ -5,7 +5,7 @@ const svg = (body) =>
 export const ICONS = {
   logo: `<svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#e5322d"/><path d="M10 7h8l5 5v12a1.5 1.5 0 0 1-1.5 1.5h-11.5A1.5 1.5 0 0 1 8.5 24V8.5A1.5 1.5 0 0 1 10 7z" fill="#fff"/><path d="M11.5 21.5c1.6-2.6 2.7-3.6 3.4-2.9s-1.6 3.1-.3 3.3 2.3-3.1 3.5-2.4-.6 2.1.4 2.1 1.6-1 2.1-1.4" fill="none" stroke="#e5322d" stroke-width="1.3" stroke-linecap="round"/></svg>`,
   globe: svg('<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 0 18a14 14 0 0 1 0-18z"/>'),
-  open: svg('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v1"/><path d="M3 7v11a2 2 0 0 0 2 2h13.5a2 2 0 0 0 1.9-1.4L22 12H7.5a2 2 0 0 0-1.9 1.4L3 20"/>'),
+  open: svg('<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9l-.8-1.2A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z"/><path d="M12 10v6"/><path d="M9 13h6"/>'),
   save: svg('<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/>'),
   select: svg('<path d="M4 3l7.5 18 2.4-7.6L21.5 11z"/>'),
   text: svg('<path d="M5 6V4h14v2"/><path d="M12 4v16"/><path d="M9 20h6"/>'),

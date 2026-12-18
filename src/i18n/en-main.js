@@ -23,7 +23,7 @@ export default {
   "Mode terang": "Light mode",
   "Urungkan · Ctrl+Z": "Undo · Ctrl+Z",
   "Ulangi · Ctrl+Shift+Z": "Redo · Ctrl+Shift+Z",
-  "Buka PDF · Ctrl+O": "Open PDF · Ctrl+O",
+  "Buka PDF atau gambar · Ctrl+O": "Open PDF or images · Ctrl+O",
   "Buka": "Open",
   "Watermark, nomor halaman, kompres, pisah, gambar ke PDF, pas foto": "Watermark, page numbers, compress, split, images to PDF, ID photo",
   "Cari teks": "Find text",
