@@ -327,7 +327,7 @@ async function redactPdf(bytes, targets) {
   };
 }
 
-async function loadPdf(bytes, path) {
+async function loadPdf(bytes, path, { show = true } = {}) {
   let pdf;
   try {
     pdf = await pdfjsLib.getDocument({ ...PDFJS_OPTS, data: bytes.slice() }).promise;
@@ -372,6 +372,12 @@ async function loadPdf(bytes, path) {
   draftLast = "";
   draftBytesRef = null;
   showDraftState(null);
+  if (!show) return true; // the caller sets the pages up and shows them (see resumeDraft)
+  showDocument();
+  return true;
+}
+
+function showDocument() {
   document.body.classList.remove("no-doc");
   setDirty(false);
   S.zoom = fitZoom();
@@ -503,7 +509,7 @@ async function resumeDraft(meta) {
     renderDraftList();
     return false;
   }
-  if (!(await loadPdf(bytes, meta.path))) return false;
+  if (!(await loadPdf(bytes, meta.path, { show: false }))) return false;
   S.draftId = meta.id;
   S.origSize = meta.origSize || 0;
   S.origFp = meta.origFp || "";
@@ -521,7 +527,7 @@ async function resumeDraft(meta) {
   draftBytesRef = S.bytes;
   draftLast = draftState();
   if (S.removals.length) await applyRemovals();
-  buildPages();
+  showDocument(); // only now: the draft's pages, never the original's first
   setDirty(true);
   showDraftState(meta.savedAt);
   toast(tr("Draft dipulihkan. Simpan PDF untuk menyelesaikan."), false, 4000);
@@ -1209,7 +1215,7 @@ async function bulkAction(action) {
   if (action === "dup") return duplicatePages(ids);
   commitEditing();
   if (action === "del") {
-    if (ids.length >= S.pages.length) return toast(tr("Tidak bisa menghapus semua halaman."), true);
+    if (ids.length >= S.pages.length) return deleteLastPage(ids.length);
     pushUndo();
     S.pages = S.pages.filter((p) => !ids.includes(p.id));
     S.objects = S.objects.filter((o) => !ids.includes(o.page));
@@ -1342,7 +1348,7 @@ async function pageAction(id, action) {
   const i = S.pages.findIndex((p) => p.id === id);
   const entry = S.pages[i];
   if (action === "del") {
-    if (S.pages.length === 1) return toast(tr("PDF harus punya minimal 1 halaman."), true);
+    if (S.pages.length === 1) return deleteLastPage();
     pushUndo();
     S.pages.splice(i, 1);
     S.objects = S.objects.filter((o) => o.page !== id);
@@ -4174,6 +4180,61 @@ document.addEventListener("pointerdown", (e) => { if (!e.target.closest(".stamp-
 window.addEventListener("pointermove", movePlacementGhost);
 document.addEventListener("mouseleave", () => $("#place-ghost").classList.add("hidden"));
 
+/** Close the open document and go back to the start screen (unsaved work: draft or discard first). */
+async function closeDocument({ discard = false } = {}) {
+  if (!S.pdf) return;
+  commitEditing();
+  if (discard) {
+    setDirty(false); // stop the autosave from writing it again
+    await discardDraft();
+  } else if (!(await confirmDiscard())) return;
+  if (SR.open) closeSearch();
+  closePageMenu();
+  setTool("select");
+  S.selected = null;
+  S.editing = null;
+  renderGen++;
+  observer?.disconnect();
+  const pages = $("#pages");
+  pages.querySelectorAll(".page").forEach((d) => d._task?.cancel());
+  pages.querySelectorAll("canvas").forEach((c) => { c.width = c.height = 0; });
+  pages.innerHTML = "";
+  $("#thumbs").querySelectorAll("canvas").forEach((c) => { c.width = c.height = 0; });
+  $("#thumbs").innerHTML = "";
+  if (S.pdf !== S.origDoc) S.pdf.destroy();
+  S.origDoc?.destroy();
+  Object.assign(S, {
+    bytes: null, workBytes: null, origPages: [], origDoc: null, pdf: null, srcVersion: [], pdfPages: [],
+    path: null, name: "", pages: [], objects: [], removals: [], images: {}, pending: null,
+    formValues: {}, watermark: null, pageNumbers: null, isNew: false, flattenForm: false,
+    widgets: new Map(), formSession: null, selAnchor: null, currentPage: null,
+    draftId: null, noDraft: false, origSize: 0, origFp: "", undo: [], redo: [],
+  });
+  S.selPages.clear();
+  S.textCache.clear();
+  shownPictures.clear();
+  appliedKeys = new Map();
+  decorKeys.clear();
+  draftLast = "";
+  draftBytesRef = null;
+  showDraftState(null);
+  document.body.classList.add("no-doc");
+  setDirty(false);
+  refreshUi();
+  updateZoomUi();
+  $("#viewer").scrollTop = 0;
+  renderDraftList();
+}
+
+/** A PDF can't have zero pages: deleting the last one(s) closes the document, after asking. */
+async function deleteLastPage(n = 1) {
+  const msg = n > 1
+    ? tr("Semua halaman akan dihapus dan dokumen ditutup. Ini tidak bisa dibatalkan.")
+    : tr("Ini halaman terakhir. Dokumen akan ditutup dan tidak bisa dibatalkan.");
+  const ok = await ask(msg, { title: tr(n > 1 ? "Hapus semua halaman?" : "Hapus halaman terakhir?"), kind: "warning", okLabel: tr("Hapus & tutup"), cancelLabel: tr("Batal") });
+  if (ok) await closeDocument({ discard: true });
+}
+
 /** Open PDFs; pictures (JPG/PNG) become PDF pages, like dropping them on the window. */
 async function pickFile() {
   const picked = await openDialog({
@@ -4287,6 +4348,7 @@ window.addEventListener("keydown", (e) => {
   const k = e.key.toLowerCase();
   if (mod && k === "s") { e.preventDefault(); return savePdf(); }
   if (mod && k === "o") { e.preventDefault(); return pickFile(); }
+  if (mod && k === "w") { e.preventDefault(); return closeDocument(); }
   if (mod && k === "f") { e.preventDefault(); return openSearch(); }
   if (mod && (k === "=" || k === "+")) { e.preventDefault(); return setZoom(S.zoom + 0.1); }
   if (mod && k === "-") { e.preventDefault(); return setZoom(S.zoom - 0.1); }
