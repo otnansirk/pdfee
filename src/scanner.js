@@ -19,6 +19,8 @@ export function newScanItem(canvas, name = "", preset = null) {
 /**
  * env: { hasDoc, pickPhotos() → Promise<{canvas, name}[]> } · items: from newScanItem().
  * With env.edit (one picture already on a page, env.mode its last look): no photo list, no layout.
+ * env.insert: the scans go into the open document where the user is (from "Tambah halaman"): no
+ * choice of target.
  * env.exportScans(action, { items, mode, layout }): "Salin"/"Simpan" straight from the dialog
  * (action: copy-pdf, copy-image, save-pdf, save-image); the dialog stays open.
  * Resolves to null or { items, mode, layout: "page" | "merge", target: "new" | "append" }.
@@ -55,7 +57,7 @@ export function scannerDialog(env, items) {
         ${edit ? "" : `<div class="fld-l">${t("Susunan")}
           ${seg("layout", [["page", t("Satu per halaman")], ["merge", t("Gabung di satu halaman")]], st.layout)}
         </div>`}
-        ${env.hasDoc && !edit ? `<div class="fld-l">${t("Tambahkan ke")}
+        ${env.hasDoc && !edit && !env.insert ? `<div class="fld-l">${t("Tambahkan ke")}
           ${seg("target", [["append", t("Dokumen ini (di akhir)")], ["new", t("Dokumen baru")]], st.target)}</div>` : ""}
       </div>
     </div>`;
@@ -254,7 +256,7 @@ export function scannerDialog(env, items) {
     // ---- options for all photos
     bindSeg(form, "mode", (v) => { st.mode = v; paintResult(); });
     if (!edit) bindSeg(form, "layout", (v) => (st.layout = v));
-    if (env.hasDoc && !edit) bindSeg(form, "target", (v) => { st.target = v; setOk(); });
+    if (env.hasDoc && !edit && !env.insert) bindSeg(form, "target", (v) => { st.target = v; setOk(); });
 
     // ---- "Salin" / "Simpan" without making a PDF in the editor first
     if (quick) {

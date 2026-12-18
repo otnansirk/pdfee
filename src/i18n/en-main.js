@@ -351,4 +351,13 @@ export default {
   "{n} halaman": "{n} pages",
   "{n} halaman#1": "{n} page",
   "Gambar disalin, siap ditempel": "Image copied, ready to paste",
+  // Add pages from pictures / scans
+  "Dari gambar…": "From images…",
+  "JPG atau PNG, satu gambar per halaman": "JPG or PNG, one image per page",
+  "Scan dokumen…": "Scan document…",
+  "Foto dokumen jadi hasil scan yang rapi": "Photos of documents become clean scans",
+  "Sisipkan": "Insert",
+  "Menambahkan gambar…": "Adding images…",
+  "{n} gambar ditambahkan mulai halaman {at}.": "{n} images added from page {at}.",
+  "{n} gambar ditambahkan mulai halaman {at}.#1": "1 image added as page {at}.",
 };

@@ -685,7 +685,7 @@ export function protectDialog() {
 // ---------------------------------------------------------------------------
 // Images to PDF
 // ---------------------------------------------------------------------------
-export function imagesDialog(count, hasDoc) {
+export function imagesDialog(count, hasDoc, okLabel = t("Buat PDF")) {
   const st = { size: "a4", margin: "small", target: hasDoc ? "append" : "new" };
   const body = `
     <div class="tool-fields">
@@ -696,7 +696,7 @@ export function imagesDialog(count, hasDoc) {
     </div>`;
   return modal({
     icon: "image", title: t("Gambar ke PDF"), sub: tp(count, "{n} gambar · satu gambar per halaman"),
-    body, okLabel: t("Buat PDF"),
+    body, okLabel,
   }, (form) => {
     bindSeg(form, "size", (v) => (st.size = v));
     bindSeg(form, "margin", (v) => (st.margin = v));

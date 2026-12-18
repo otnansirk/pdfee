@@ -1117,6 +1117,52 @@ async function insertBlank(at = insertIndex()) {
   toast(tr("Halaman kosong ditambahkan sebagai halaman {n}.", { n: at + 1 }));
 }
 
+/**
+ * "Tambah halaman → Dari gambar…": one new page per picture, placed where the user is. The
+ * picture is an object on its page (it can still be moved, resized, cleaned up like a scan…).
+ * Page size and margin as in "Gambar ke PDF"; phone photos are already upright when decoded.
+ */
+async function insertImages(at = insertIndex()) {
+  commitEditing();
+  const picked = await openDialog({ multiple: true, filters: [{ name: tr("Gambar"), extensions: ["jpg", "jpeg", "png", "JPG", "JPEG", "PNG"] }] });
+  const paths = Array.isArray(picked) ? picked : picked ? [picked] : [];
+  if (!paths.length) return;
+  const opts = await imagesDialog(paths.length, false, tr("Sisipkan"));
+  if (!opts) return;
+  toast(tr("Menambahkan gambar…"), false, 30000);
+  const photos = await pickScanPhotos(paths);
+  if (!photos.length) return;
+  const PAGE = { a4: A4, letter: [612, 792] }, m = { none: 0, small: 20, big: 48 }[opts.margin] ?? 20;
+  const placed = photos.map(({ canvas, path }) => {
+    const natural = [canvas.width, canvas.height].map((px) => (px * 72) / 150); // at 150 dpi
+    let [pw, ph] = opts.size === "fit" ? [natural[0] + 2 * m, natural[1] + 2 * m] : PAGE[opts.size] || A4;
+    if (opts.size !== "fit" && natural[0] > natural[1]) [pw, ph] = [ph, pw]; // landscape picture → landscape page
+    const k = Math.min((pw - 2 * m) / natural[0], (ph - 2 * m) / natural[1]);
+    const w = natural[0] * k, h = natural[1] * k;
+    return { size: [pw, ph], box: { x: (pw - w) / 2, y: (ph - h) / 2, w, h }, url: pictureUrl(canvas, /\.png$/i.test(path)) };
+  });
+  try {
+    pushUndo();
+    const srcs = await appendToDocument(async (base) => { for (const p of placed) base.addPage(p.size); });
+    const entries = srcs.map((src) => ({ id: newId("p"), src, rot: 0 }));
+    S.pages.splice(at, 0, ...entries);
+    placed.forEach((p, i) => {
+      const img = newId("img");
+      S.images[img] = p.url;
+      S.objects.push({ id: newId("o"), page: entries[i].id, type: "image", img, ...p.box, photo: true });
+    });
+    S.selPages = new Set(entries.map((e) => e.id));
+    buildPages();
+    setDirty(true);
+    pageEl(entries[0].id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    toast(tp(entries.length, "{n} gambar ditambahkan mulai halaman {at}.", { at: at + 1 }), false, 3500);
+  } catch (e) {
+    console.error(e);
+    S.undo.pop();
+    toast(tr("Gagal membuat PDF: {e}", { e: tErr(e) }), true, 6000);
+  }
+}
+
 async function insertFiles(paths, at = insertIndex()) {
   commitEditing();
   const files = [];
@@ -3396,17 +3442,18 @@ async function exportScans(action, res) {
   }
 }
 
-async function openScanner(paths = null) {
+async function openScanner(paths = null, { at = null } = {}) {
   commitEditing();
   const photos = await pickScanPhotos(paths);
   if (!photos.length) return;
   toast(tr("Mendeteksi kertas…"), false, 2000);
   await new Promise((r) => setTimeout(r, 30)); // let the toast show before the work
   const items = photos.map((p) => newScanItem(p.canvas, p.name));
-  const res = await scannerDialog({ hasDoc: !!S.pdf, pickPhotos: () => pickScanPhotos(), exportScans }, items);
+  const insert = at != null && !!S.pdf;
+  const res = await scannerDialog({ hasDoc: !!S.pdf, insert, pickPhotos: () => pickScanPhotos(), exportScans }, items);
   $("#toast").parentElement !== document.body && document.body.append($("#toast"));
   if (!res) return;
-  const toNew = res.target === "new" || !S.pdf;
+  const toNew = !insert && (res.target === "new" || !S.pdf);
   if (toNew && S.pdf && !(await confirmDiscard())) return;
   toast(tr("Membuat hasil scan…"), false, 60000);
   await new Promise((r) => setTimeout(r, 30));
@@ -3438,7 +3485,8 @@ async function openScanner(paths = null) {
       pushUndo();
       const srcs = await appendToDocument(async (base) => { for (const p of pages) base.addPage(p.size); });
       entries = srcs.map((src) => ({ id: newId("p"), src, rot: 0 }));
-      S.pages.push(...entries);
+      if (insert) S.pages.splice(Math.min(at, S.pages.length), 0, ...entries);
+      else S.pages.push(...entries);
     }
     // each scan is a picture on its page: it can still be moved, resized or turned
     let n = 0;
@@ -4184,6 +4232,8 @@ $("#add-menu").addEventListener("click", (e) => {
   if (!b) return;
   $("#add-menu").classList.add("hidden");
   if (b.dataset.add === "blank") insertBlank();
+  else if (b.dataset.add === "image") insertImages();
+  else if (b.dataset.add === "scan") openScanner(null, { at: insertIndex() });
   else pickFilesToInsert();
 });
 document.addEventListener("pointerdown", (e) => {
