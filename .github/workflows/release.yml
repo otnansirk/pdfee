@@ -70,25 +70,15 @@ jobs:
             🌐 Website & guide: https://pdfee.pages.dev/
 
             ### What's new
-            - **Document scanner**: turn phone photos of documents, receipts or IDs into clean,
-              straight scans. The paper is found automatically (drag the corners to adjust),
-              with Document, Black & white, Grey and Original colour looks. Put several
-              receipts together on one page, or one scan per page.
-            - **Copy or save scans right away**: copy or save the scans as a PDF or as images
-              straight from the scanner, without opening them in the editor first.
-            - **Paste from other apps** (Ctrl+V / ⌘V): text, screenshots and copied image files
-              go straight onto the page.
-            - **Edit pictures again**: select a picture on a page to clean it up like a scan or
-              turn it into an ID photo. The original photo is kept, so you can redo it later.
-            - **Page actions on the page itself**: hover a page to rotate, move, duplicate, share
-              or delete it, or right-click the page for the same menu.
-            - **New start screen**: "Open PDF" and "Scan document" side by side, with your recent
-              work listed below.
-            - **Add pages from images or a scan**: "Add page" can now insert pictures (one per
-              page) or scanned documents right where you are, not only at the end.
-            - Deleting the last page now asks first, then closes the document.
-            - Smoother zooming: no more white pages when zooming quickly.
-            - Opening a draft no longer flashes the original pages before showing your work.
+            - **Add pages from images**: "Add page" → "From images…" puts JPG or PNG pictures on
+              new pages (one per page) right where you are. Each picture stays movable, and can be
+              cleaned up like a scan or turned into an ID photo.
+            - **Add pages from a scan**: "Add page" → "Scan document…" inserts the scanned pages
+              at the same spot, not at the end.
+            - **Delete the last page**: it now asks first, then closes the document and goes back
+              to the start screen.
+            - Cleaner start screen, and a new "Open" icon (it opens PDFs and images).
+            - Opening a draft no longer shows the original pages for a moment before your work.
 
             ### Download
             | System | File |
