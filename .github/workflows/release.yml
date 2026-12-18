@@ -84,7 +84,11 @@ jobs:
               or delete it, or right-click the page for the same menu.
             - **New start screen**: "Open PDF" and "Scan document" side by side, with your recent
               work listed below.
+            - **Add pages from images or a scan**: "Add page" can now insert pictures (one per
+              page) or scanned documents right where you are, not only at the end.
+            - Deleting the last page now asks first, then closes the document.
             - Smoother zooming: no more white pages when zooming quickly.
+            - Opening a draft no longer flashes the original pages before showing your work.
 
             ### Download
             | System | File |
