@@ -70,15 +70,8 @@ jobs:
             🌐 Website & guide: https://pdfee.kirimna.com/
 
             ### What's new
-            - **Add pages from images**: "Add page" → "From images…" puts JPG or PNG pictures on
-              new pages (one per page) right where you are. Each picture stays movable, and can be
-              cleaned up like a scan or turned into an ID photo.
-            - **Add pages from a scan**: "Add page" → "Scan document…" inserts the scanned pages
-              at the same spot, not at the end.
-            - **Delete the last page**: it now asks first, then closes the document and goes back
-              to the start screen.
-            - Cleaner start screen, and a new "Open" icon (it opens PDFs and images).
-            - Opening a draft no longer shows the original pages for a moment before your work.
+            - The website has moved to **https://pdfee.kirimna.com**. In About, "Check for updates"
+              → "Download" now opens the new address.
 
             ### Download
             | System | File |
