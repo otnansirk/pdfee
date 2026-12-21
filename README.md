@@ -29,7 +29,7 @@ and Indonesian.
 
 ## Download
 
-Get it from the website **[pdfee.pages.dev](https://pdfee.pages.dev/)** or from the
+Get it from the website **[pdfee.kirimna.com](https://pdfee.kirimna.com/)** or from the
 **[Releases](https://github.com/otnansirk/pdfee/releases/latest)** page.
 
 | System | File to download |

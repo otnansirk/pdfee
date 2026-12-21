@@ -3960,7 +3960,7 @@ async function checkUpdate() {
     clearTimeout(timer);
   }
 }
-const openDownload = () => openUrl("https://pdfee.pages.dev/#unduh").catch(() => {});
+const openDownload = () => openUrl("https://pdfee.kirimna.com/#unduh").catch(() => {});
 
 // Interface language: the ID | EN switch in the Alat menu (the menu stays open to show the result)
 const showLangSwitch = () => $$("#lang-switch [data-lang]").forEach((b) => b.classList.toggle("on", b.dataset.lang === lang()));

@@ -18,7 +18,7 @@
       "identifier": "opener:allow-open-url",
       "allow": [
         {
-          "url": "https://pdfee.pages.dev/*"
+          "url": "https://pdfee.kirimna.com/*"
         },
         {
           "url": "https://github.com/otnansirk/pdfee/*"
